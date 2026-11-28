@@ -169,8 +169,13 @@ func (c *h4Conn) sendCmd(opcode uint16, params []byte, timeout time.Duration) (b
 				return payload[3], payload[4:], nil
 			}
 		} else if evtCode == 0x0F && len(payload) >= 4 {
-			if binary.LittleEndian.Uint16(payload[2:4]) == opcode && payload[0] != 0x00 {
-				return payload[0], nil, fmt.Errorf("hci cmd status 0x%02X for 0x%04X", payload[0], opcode)
+			if binary.LittleEndian.Uint16(payload[2:4]) == opcode {
+				if payload[0] != 0x00 {
+					return payload[0], nil, fmt.Errorf("hci cmd status 0x%02X for 0x%04X", payload[0], opcode)
+				}
+				if opcode == 0x200D || opcode == 0x0406 {
+					return 0x00, nil, nil
+				}
 			}
 		}
 	}

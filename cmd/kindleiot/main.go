@@ -484,7 +484,14 @@ func main() {
 		},
 	})
 	bleSvc.ConfigureChihiros(cfg.Chihiros, func() { requestRedraw(false) })
-	renderer.SetBLEService(bleSvc)
+	renderer.SetBLEService(bleSvc, func(chCfg config.ChihirosConfig) {
+		cur := renderer.Config()
+		cur.Chihiros = chCfg
+		if err := config.Save(*cfgPath, cur); err != nil {
+			log.Printf("save chihiros config error: %v", err)
+		}
+		bleSvc.ConfigureChihiros(chCfg, nil)
+	})
 	bleSvc.Start()
 	defer bleSvc.Stop()
 

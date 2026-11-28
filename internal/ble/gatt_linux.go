@@ -234,7 +234,42 @@ func (c *h4Conn) exchangeATTMTU(connHandle uint16, mtu uint16) {
 	if err := c.sendACL(connHandle, 0x0004, pdu); err != nil {
 		return
 	}
-	_, _ = c.waitATTPDU(connHandle, 1200*time.Millisecond)
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		resp, err := c.waitATTPDU(connHandle, time.Until(deadline))
+		if err != nil || len(resp) == 0 {
+			return
+		}
+		if resp[0] == 0x03 || resp[0] == 0x01 {
+			return
+		}
+	}
+}
+
+// waitATTResponse waits for a specific ATT response opcode (or 0x01 ATT Error Response),
+// ignoring asynchronous notifications (0x1B) or late MTU responses (0x03).
+func (c *h4Conn) waitATTResponse(connHandle uint16, wantOpcode byte, timeout time.Duration) ([]byte, error) {
+	deadline := time.Now().Add(timeout)
+	for {
+		rem := time.Until(deadline)
+		if rem <= 0 {
+			return nil, fmt.Errorf("att response 0x%02X timeout", wantOpcode)
+		}
+		resp, err := c.waitATTPDU(connHandle, rem)
+		if err != nil {
+			return nil, err
+		}
+		if len(resp) == 0 {
+			continue
+		}
+		if resp[0] == wantOpcode || resp[0] == 0x01 {
+			return resp, nil
+		}
+		if resp[0] == 0x02 {
+			// Peer sent Exchange MTU Request; reply with 247-byte MTU.
+			_ = c.sendACL(connHandle, 0x0004, []byte{0x03, 0xF7, 0x00})
+		}
+	}
 }
 
 func (c *h4Conn) discoverWriteChar(connHandle uint16, targetUUIDs []string) (uint16, byte, error) {
@@ -252,7 +287,7 @@ func (c *h4Conn) discoverWriteChar(connHandle uint16, targetUUIDs []string) (uin
 		if err := c.sendACL(connHandle, 0x0004, req); err != nil {
 			return 0, 0, err
 		}
-		resp, err := c.waitATTPDU(connHandle, 2*time.Second)
+		resp, err := c.waitATTResponse(connHandle, 0x09, 2500*time.Millisecond)
 		if err != nil {
 			return 0, 0, err
 		}
@@ -298,8 +333,16 @@ func (c *h4Conn) writeGATTBatch(mac string, addrType byte, charUUIDs []string, f
 		return err
 	}
 
-	c.disablePassiveScan()
-	c.drain(40 * time.Millisecond)
+	// Ensure passive scan is cleanly disabled and no prior LE_Create_Connection is pending.
+	for attempt := 0; attempt < 2; attempt++ {
+		st, _, serr := c.sendCmd(0x200C, []byte{0x00, 0x00}, 1500*time.Millisecond)
+		if serr == nil && (st == 0x00 || st == 0x0C) {
+			break
+		}
+		time.Sleep(30 * time.Millisecond)
+	}
+	_, _, _ = c.sendCmd(0x200E, nil, 500*time.Millisecond) // cancel any leftover pending connect
+	c.drain(50 * time.Millisecond)
 	defer func() {
 		c.drain(20 * time.Millisecond)
 		_ = c.enablePassiveScan()
@@ -362,7 +405,7 @@ func (c *h4Conn) writeGATTBatch(mac string, addrType byte, charUUIDs []string, f
 			return fmt.Errorf("gatt write frame %d: %w", i, err)
 		}
 		if useWriteWithResp {
-			resp, werr := c.waitATTPDU(connHandle, 2*time.Second)
+			resp, werr := c.waitATTResponse(connHandle, 0x13, 2500*time.Millisecond)
 			if werr != nil {
 				if errors.Is(werr, errReadTimeout) {
 					return fmt.Errorf("gatt write ack timeout on frame %d", i)

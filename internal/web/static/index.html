@@ -855,6 +855,9 @@
             <span>Cílový jas v Auto režimu (%)</span>
             <input type="number" id="ch_auto_level" min="1" max="100" oninput="syncSettingsFromUI()" />
           </label>
+          <div class="full">
+            <canvas id="chCycleCanvas" width="700" height="120" style="width:100%; max-width:700px; height:120px; border:1px solid #d0d5dd; border-radius:8px; background:#f8f9fa; display:block;"></canvas>
+          </div>
           <div class="full" style="display:flex; flex-wrap:wrap; gap:8px;">
             <button class="primary sm" onclick="chihirosControl('schedule')">Nahrát rozvrh &amp; zapnout Auto</button>
             <button class="secondary sm" onclick="chihirosControl('auto')">Jen přepnout na Auto</button>
@@ -1262,6 +1265,7 @@
       document.getElementById('ch_sunset').value = ch.sunset || '19:00';
       document.getElementById('ch_ramp').value = ch.ramp_minutes ?? 30;
       document.getElementById('ch_auto_level').value = (ch.auto_levels && ch.auto_levels.length) ? ch.auto_levels[0] : 80;
+      drawChihirosWebChart();
 
       renderSchedulesList();
       renderRulesList();
@@ -1379,6 +1383,7 @@
       const autoLvl = parseInt(document.getElementById('ch_auto_level').value, 10);
       cfg.chihiros.auto_levels = [Number.isNaN(autoLvl) ? 80 : Math.max(1, Math.min(100, autoLvl))];
       cfg.chihiros.weekdays = 127;
+      drawChihirosWebChart();
 
       document.getElementById('canvasTitle').textContent = cfg.device.title;
       markDirty(true);
@@ -1744,6 +1749,74 @@
           el.className = 'pill';
         }
       });
+    }
+
+    function drawChihirosWebChart() {
+      const cv = document.getElementById('chCycleCanvas');
+      if (!cv) return;
+      const ctx = cv.getContext('2d');
+      const W = cv.width, H = cv.height;
+      ctx.clearRect(0, 0, W, H);
+      const parseHM = (s, def) => {
+        const p = String(s || '').split(':');
+        if (p.length !== 2) return def;
+        const h = parseInt(p[0], 10), m = parseInt(p[1], 10);
+        if (Number.isNaN(h) || Number.isNaN(m)) return def;
+        return Math.max(0, Math.min(23, h)) * 60 + Math.max(0, Math.min(59, m));
+      };
+      const sr = parseHM(document.getElementById('ch_sunrise')?.value, 9 * 60);
+      const ss = parseHM(document.getElementById('ch_sunset')?.value, 19 * 60);
+      const ramp = Math.max(0, parseInt(document.getElementById('ch_ramp')?.value, 10) || 0);
+      const maxL = Math.max(1, Math.min(100, parseInt(document.getElementById('ch_auto_level')?.value, 10) || 80));
+      const valAt = (min) => {
+        const dur = (ss - sr + 1440) % 1440;
+        if (dur === 0) return 0;
+        const el = (min - sr + 1440) % 1440;
+        if (el < dur) return (ramp > 0 && el < ramp) ? maxL * el / ramp : maxL;
+        if (ramp > 0) {
+          const aft = (min - ss + 1440) % 1440;
+          if (aft < ramp) return maxL * (ramp - aft) / ramp;
+        }
+        return 0;
+      };
+      const gx0 = 28, gx1 = W - 12, gy0 = 14, gy1 = H - 20;
+      const gw = gx1 - gx0, gh = gy1 - gy0;
+      ctx.strokeStyle = '#e4e7ec';
+      ctx.fillStyle = '#667085';
+      ctx.font = '11px sans-serif';
+      for (const hr of [0, 6, 12, 18, 24]) {
+        const x = gx0 + (hr * gw) / 24;
+        ctx.beginPath(); ctx.moveTo(x, gy0); ctx.lineTo(x, gy1); ctx.stroke();
+        ctx.fillText(String(hr).padStart(2, '0'), hr === 24 ? x - 14 : x - 6, H - 5);
+      }
+      ctx.beginPath();
+      ctx.moveTo(gx0, gy1);
+      for (let px = 0; px <= gw; px++) {
+        const v = valAt((px * 1440) / gw);
+        ctx.lineTo(gx0 + px, gy1 - (v / 100) * gh);
+      }
+      ctx.lineTo(gx1, gy1);
+      ctx.closePath();
+      ctx.fillStyle = 'rgba(17, 17, 17, 0.14)';
+      ctx.fill();
+      ctx.strokeStyle = '#111';
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      for (let px = 0; px <= gw; px++) {
+        const v = valAt((px * 1440) / gw);
+        const x = gx0 + px, y = gy1 - (v / 100) * gh;
+        if (px === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+      }
+      ctx.stroke();
+      const now = new Date();
+      const nm = now.getHours() * 60 + now.getMinutes();
+      const nx = gx0 + (nm * gw) / 1440;
+      const ny = gy1 - (valAt(nm) / 100) * gh;
+      ctx.strokeStyle = '#d92d20';
+      ctx.lineWidth = 1.5;
+      ctx.beginPath(); ctx.moveTo(nx, gy0); ctx.lineTo(nx, gy1); ctx.stroke();
+      ctx.fillStyle = '#d92d20';
+      ctx.beginPath(); ctx.arc(nx, ny, 4, 0, Math.PI * 2); ctx.fill();
     }
 
     function renderChihirosStatus(ch) {

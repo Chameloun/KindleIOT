@@ -75,6 +75,9 @@ const (
 	ActionOpenSpotDetail
 	ActionImageRefresh
 	ActionChihiros
+	ActionOpenChihirosDetail
+	ActionChihirosEdit
+	ActionChihirosSaveAndSync
 )
 
 // HitAction describes an action bound to a screen rectangle.
@@ -125,6 +128,7 @@ type Renderer struct {
 	spotSvc            *spot.Service
 	imgSvc             *imgfetch.Service
 	bleSvc             *ble.Service
+	onSaveChihiros     func(config.ChihirosConfig)
 	checkStore         *checklist.Store
 	httpClient         *http.Client
 	ctrl               Controller
@@ -140,6 +144,8 @@ type Renderer struct {
 	weatherDetailOpen  bool
 	calendarDetailOpen bool
 	spotDetailOpen     bool
+	chihirosDetailOpen bool
+	chihirosDraft      config.ChihirosConfig
 	darkOverride       *bool
 	activeTimers       map[string]activeTimer
 	lastSchedFired     map[string]string
@@ -264,10 +270,11 @@ func (r *Renderer) SetChecklistStore(cs *checklist.Store) {
 }
 
 // SetBLEService attaches the BLE service (for Chihiros aquarium LED control) to the renderer.
-func (r *Renderer) SetBLEService(bs *ble.Service) {
+func (r *Renderer) SetBLEService(bs *ble.Service, onSaveChihiros func(config.ChihirosConfig)) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.bleSvc = bs
+	r.onSaveChihiros = onSaveChihiros
 }
 
 // SetActivePageBySelector switches the active dashboard page by ID, title (case-insensitive),
@@ -562,6 +569,10 @@ func (r *Renderer) Render() (*image.Gray, bool) {
 	}
 	if r.spotDetailOpen {
 		r.drawSpotPriceDetailModal(w, topH+10, h-16, now)
+		return r.finishFrame(now, needFlash)
+	}
+	if r.chihirosDetailOpen {
+		r.drawChihirosDetailModal(w, topH+10, h-16, now)
 		return r.finishFrame(now, needFlash)
 	}
 	if r.detailWidget != nil {
@@ -908,7 +919,7 @@ func (r *Renderer) drawWidgetCard(rect image.Rectangle, wd config.WidgetConfig, 
 	case "image":
 		r.drawImageCard(rect, wd, now)
 	case "chihiros":
-		r.drawChihirosCard(rect, wd)
+		r.drawChihirosCard(rect, wd, now)
 	}
 }
 
@@ -1813,9 +1824,60 @@ func (r *Renderer) dispatchActionLocked(matched HitAction, now time.Time) bool {
 		r.spotDetailOpen = true
 		r.weatherDetailOpen = false
 		r.calendarDetailOpen = false
+		r.chihirosDetailOpen = false
 		r.detailWidget = nil
 		r.showSettings = false
 		r.mu.Unlock()
+		return true
+
+	case ActionOpenChihirosDetail:
+		r.chihirosDetailOpen = true
+		r.spotDetailOpen = false
+		r.weatherDetailOpen = false
+		r.calendarDetailOpen = false
+		r.detailWidget = nil
+		r.showSettings = false
+		if r.bleSvc != nil {
+			st := r.bleSvc.ChihirosStatus()
+			r.chihirosDraft = config.ChihirosConfig{
+				Enabled:     st.Enabled,
+				Name:        st.Name,
+				MAC:         st.MAC,
+				AddrType:    st.AddrType,
+				Channels:    st.Channels,
+				Sunrise:     st.Sunrise,
+				Sunset:      st.Sunset,
+				RampMinutes: st.RampMinutes,
+				AutoLevels:  append([]int(nil), st.AutoLevels...),
+				Weekdays:    st.Weekdays,
+			}
+		}
+		r.mu.Unlock()
+		return true
+
+	case ActionChihirosEdit:
+		applyChihirosDraftDelta(&r.chihirosDraft, matched.Payload, matched.IntVal)
+		r.mu.Unlock()
+		return true
+
+	case ActionChihirosSaveAndSync:
+		draft := r.chihirosDraft
+		saveFn := r.onSaveChihiros
+		bs := r.bleSvc
+		r.chihirosDetailOpen = false
+		r.noticeText = "Chihiros: ukládám rozvrh..."
+		r.noticeUntil = time.Now().Add(4 * time.Second)
+		r.mu.Unlock()
+		if saveFn != nil {
+			saveFn(draft)
+		}
+		if bs != nil {
+			go func() {
+				ctx, cancel := context.WithTimeout(context.Background(), 18*time.Second)
+				defer cancel()
+				_ = bs.SyncChihirosSchedule(ctx, &draft)
+			}()
+		}
 		return true
 
 	case ActionCloseDetail:
@@ -1823,6 +1885,7 @@ func (r *Renderer) dispatchActionLocked(matched HitAction, now time.Time) bool {
 		r.weatherDetailOpen = false
 		r.calendarDetailOpen = false
 		r.spotDetailOpen = false
+		r.chihirosDetailOpen = false
 		r.mu.Unlock()
 		return true
 
@@ -4087,10 +4150,224 @@ func (r *Renderer) drawImageCard(rect image.Rectangle, wd config.WidgetConfig, n
 	}
 }
 
-func (r *Renderer) drawChihirosCard(rect image.Rectangle, wd config.WidgetConfig) {
+func parseMinutesOrDefault(hhmm string, def int) int {
+	h, m, err := ble.ParseHHMM(hhmm)
+	if err != nil {
+		return def
+	}
+	return int(h)*60 + int(m)
+}
+
+func formatMinutesHHMM(m int) string {
+	m = ((m % 1440) + 1440) % 1440
+	return fmt.Sprintf("%02d:%02d", m/60, m%60)
+}
+
+func chihirosBrightnessAt(minOfDay, srMin, ssMin, rampMin, maxLevel int) float64 {
+	if maxLevel <= 0 {
+		return 0
+	}
+	if rampMin < 0 {
+		rampMin = 0
+	}
+	// Normalize duration from sunrise to sunset (handles wrap past midnight)
+	dur := (ssMin - srMin + 1440) % 1440
+	if dur == 0 {
+		return 0
+	}
+	elapsed := (minOfDay - srMin + 1440) % 1440
+	if elapsed < dur {
+		if rampMin > 0 && elapsed < rampMin {
+			return float64(maxLevel) * float64(elapsed) / float64(rampMin)
+		}
+		return float64(maxLevel)
+	}
+	if rampMin > 0 {
+		afterSunset := (minOfDay - ssMin + 1440) % 1440
+		if afterSunset < rampMin {
+			return float64(maxLevel) * float64(rampMin-afterSunset) / float64(rampMin)
+		}
+	}
+	return 0
+}
+
+func applyChihirosDraftDelta(d *config.ChihirosConfig, field string, delta int) {
+	switch field {
+	case "sunrise":
+		sr := parseMinutesOrDefault(d.Sunrise, 9*60) + delta
+		d.Sunrise = formatMinutesHHMM(sr)
+	case "sunset":
+		ss := parseMinutesOrDefault(d.Sunset, 19*60) + delta
+		d.Sunset = formatMinutesHHMM(ss)
+	case "ramp":
+		rm := d.RampMinutes + delta
+		if rm < 0 {
+			rm = 0
+		} else if rm > 180 {
+			rm = 180
+		}
+		d.RampMinutes = rm
+	case "level":
+		lvl := 80
+		if len(d.AutoLevels) > 0 {
+			lvl = d.AutoLevels[0]
+		}
+		lvl += delta
+		if lvl < 5 {
+			lvl = 5
+		} else if lvl > 100 {
+			lvl = 100
+		}
+		ch := d.Channels
+		if ch <= 0 {
+			ch = 1
+		}
+		lvls := make([]int, ch)
+		for i := range lvls {
+			lvls[i] = lvl
+		}
+		d.AutoLevels = lvls
+	}
+}
+
+func (r *Renderer) drawChihirosCycleGraph(plot image.Rectangle, sunrise, sunset string, rampMin, maxLevel int, mode string, manualLevel int, now time.Time, detailed bool) {
+	if plot.Dx() < 60 || plot.Dy() < 28 {
+		return
+	}
+	fillRoundedRect(r.canvas, plot, 6, colBgCanvas)
+	drawRoundedRect(r.canvas, plot, 6, 1, colMidGray)
+
+	srMin := parseMinutesOrDefault(sunrise, 9*60)
+	ssMin := parseMinutesOrDefault(sunset, 19*60)
+
+	padL := 8
+	padR := 8
+	padT := 6
+	padB := 6
+	if detailed {
+		padL = 30
+		padR = 10
+		padT = 16
+		padB = 20
+	}
+	gx0 := plot.Min.X + padL
+	gx1 := plot.Max.X - padR
+	gy0 := plot.Min.Y + padT
+	gy1 := plot.Max.Y - padB
+	gw := gx1 - gx0
+	gh := gy1 - gy0
+	if gw < 20 || gh < 14 {
+		return
+	}
+
+	// Hour grid lines (06:00, 12:00, 18:00)
+	for _, hr := range []int{6, 12, 18} {
+		hx := gx0 + (hr*gw)/24
+		for y := gy0; y <= gy1; y += 3 {
+			r.canvas.SetGray(hx, y, colMidGray)
+		}
+	}
+	if detailed {
+		drawText(r.canvas, r.fonts.small, plot.Min.X+4, gy0+9, colDark, "100")
+		drawText(r.canvas, r.fonts.small, plot.Min.X+10, gy1, colDark, "0%")
+		for _, hr := range []int{0, 6, 12, 18, 24} {
+			hx := gx0 + (hr*gw)/24
+			lbl := fmt.Sprintf("%02d", hr)
+			if hr == 24 {
+				hx -= 14
+			} else if hr > 0 {
+				hx -= 7
+			}
+			drawText(r.canvas, r.fonts.small, hx, plot.Max.Y-4, colDark, lbl)
+		}
+	}
+
+	// Baseline 0%
+	for x := gx0; x <= gx1; x++ {
+		r.canvas.SetGray(x, gy1, colMidGray)
+	}
+
+	// Sample curve across width & fill with crisp E-Ink dithered hatch
+	prevY := -1
+	for px := 0; px <= gw; px++ {
+		minOfDay := (px * 1440) / gw
+		val := chihirosBrightnessAt(minOfDay, srMin, ssMin, rampMin, maxLevel)
+		y := gy1 - int(math.Round((val/100.0)*float64(gh)))
+		if y < gy0 {
+			y = gy0
+		}
+		if y > gy1 {
+			y = gy1
+		}
+		x := gx0 + px
+		// E-Ink checkerboard fill under curve
+		for fy := y + 1; fy < gy1; fy++ {
+			if ((x + fy) & 1) == 0 {
+				r.canvas.SetGray(x, fy, colMidGray)
+			} else if ((x ^ fy) & 3) == 0 {
+				r.canvas.SetGray(x, fy, colLight)
+			}
+		}
+		// Connect vertical transitions cleanly + 2px stroke
+		yStart, yEnd := y, y
+		if prevY >= 0 {
+			if prevY < yStart {
+				yStart = prevY
+			}
+			if prevY > yEnd {
+				yEnd = prevY
+			}
+		}
+		for sy := yStart; sy <= yEnd; sy++ {
+			r.canvas.SetGray(x, sy, colBlack)
+			if sy+1 <= gy1 {
+				r.canvas.SetGray(x, sy+1, colBlack)
+			}
+		}
+		prevY = y
+	}
+
+	// Manual override dashed horizontal line
+	if mode == "manual" {
+		my := gy1 - int(math.Round((float64(manualLevel)/100.0)*float64(gh)))
+		if my < gy0 {
+			my = gy0
+		}
+		for x := gx0; x <= gx1; x++ {
+			if (x/4)%2 == 0 {
+				r.canvas.SetGray(x, my, colBlack)
+				if my+1 <= gy1 {
+					r.canvas.SetGray(x, my+1, colBlack)
+				}
+			}
+		}
+	}
+
+	// Current time marker ("NOW")
+	nowMin := now.Hour()*60 + now.Minute()
+	nx := gx0 + (nowMin*gw)/1440
+	for y := gy0; y <= gy1; y++ {
+		r.canvas.SetGray(nx, y, colBlack)
+	}
+	nowVal := chihirosBrightnessAt(nowMin, srMin, ssMin, rampMin, maxLevel)
+	if mode == "manual" {
+		nowVal = float64(manualLevel)
+	}
+	ny := gy1 - int(math.Round((nowVal/100.0)*float64(gh)))
+	if ny < gy0 {
+		ny = gy0
+	}
+	fillCircle(r.canvas, nx, ny, 4, colBlack)
+	if detailed {
+		drawText(r.canvas, r.fonts.small, gx0+2, plot.Min.Y+12, colDark,
+			fmt.Sprintf("Vychod %s  |  Zapad %s  |  Nabeh %dm  |  Ted %.0f%%", sunrise, sunset, rampMin, nowVal))
+	}
+}
+
+func (r *Renderer) drawChihirosCard(rect image.Rectangle, wd config.WidgetConfig, now time.Time) {
 	face := drawCardFrame(r.canvas, rect, 10, false)
 	icon := resolveWidgetIcon(wd)
-	drawIconBadge(r.canvas, face.Min.X+26, face.Min.Y+26, 15, icon, false)
+	drawIconBadge(r.canvas, face.Min.X+24, face.Min.Y+24, 14, icon, false)
 
 	title := strings.TrimSpace(wd.Label)
 	var st ble.ChihirosStatus
@@ -4106,10 +4383,10 @@ func (r *Renderer) drawChihirosCard(rect image.Rectangle, wd config.WidgetConfig
 	if wd.PinProtected {
 		title = "[PIN] " + title
 	}
-	drawText(r.canvas, r.fonts.bold16, face.Min.X+48, face.Min.Y+32, colBlack,
-		truncateText(r.fonts.bold16, title, maxInt(20, face.Dx()-58)))
 
 	if r.bleSvc == nil || !st.Enabled {
+		drawText(r.canvas, r.fonts.bold16, face.Min.X+44, face.Min.Y+30, colBlack,
+			truncateText(r.fonts.bold16, title, maxInt(20, face.Dx()-54)))
 		drawCenteredText(r.canvas, r.fonts.small,
 			image.Rect(face.Min.X+10, face.Min.Y+44, face.Max.X-10, face.Max.Y-12),
 			colDark, "Chihiros není zapnuté")
@@ -4125,48 +4402,69 @@ func (r *Renderer) drawChihirosCard(rect image.Rectangle, wd config.WidgetConfig
 		autoLvl = st.AutoLevels[0]
 	}
 
-	statusLine := fmt.Sprintf("Auto %s-%s (%d%%)", st.Sunrise, st.Sunset, autoLvl)
+	badgeTxt := fmt.Sprintf("AUTO %d%%", autoLvl)
 	switch {
 	case st.Busy:
-		statusLine = "Odesilam BLE..."
+		badgeTxt = "BLE..."
 	case st.LastError != "":
-		statusLine = "Chyba: " + st.LastError
+		badgeTxt = "CHYBA"
 	case st.Mode == "manual" && curLvl == 0:
-		statusLine = "MANUÁLNĚ: Vypnuto (0%)"
+		badgeTxt = "VYP"
 	case st.Mode == "manual":
-		statusLine = fmt.Sprintf("MANUÁLNĚ: %d%%", curLvl)
-	case st.Mode == "auto":
-		statusLine = fmt.Sprintf("AUTO: %s-%s (%d%%)", st.Sunrise, st.Sunset, autoLvl)
+		badgeTxt = fmt.Sprintf("MAN %d%%", curLvl)
 	}
-	if st.LastSyncAt != "" && !st.Busy && st.LastError == "" {
-		statusLine += " · " + st.LastSyncAt
-	}
+	badgeW := minInt(96, maxInt(54, font.MeasureString(r.fonts.small, badgeTxt).Ceil()+14))
+	badgeR := image.Rect(face.Max.X-10-badgeW, face.Min.Y+12, face.Max.X-10, face.Min.Y+34)
+	fillRoundedRect(r.canvas, badgeR, 6, colBlack)
+	drawCenteredText(r.canvas, r.fonts.small, badgeR, colWhite, badgeTxt)
 
-	statusR := image.Rect(face.Min.X+12, face.Min.Y+44, face.Max.X-12, face.Max.Y-48)
-	drawCenteredText(r.canvas, r.fonts.bold16, statusR, colBlack,
-		truncateText(r.fonts.bold16, statusLine, maxInt(40, statusR.Dx())))
+	drawText(r.canvas, r.fonts.bold16, face.Min.X+44, face.Min.Y+29, colBlack,
+		truncateText(r.fonts.bold16, title, maxInt(20, badgeR.Min.X-face.Min.X-50)))
+
+	// Interactive 24h cycle graph (tap to open time & schedule editor modal)
+	plotTop := face.Min.Y + 40
+	plotBot := face.Max.Y - 46
+	if plotBot-plotTop >= 30 {
+		plot := image.Rect(face.Min.X+10, plotTop, face.Max.X-10, plotBot)
+		r.drawChihirosCycleGraph(plot, st.Sunrise, st.Sunset, st.RampMinutes, autoLvl, st.Mode, curLvl, now, false)
+		drawText(r.canvas, r.fonts.small, plot.Min.X+6, plot.Min.Y+13, colBlack,
+			fmt.Sprintf("%s-%s", st.Sunrise, st.Sunset))
+		r.hits = append(r.hits, HitAction{
+			Rect:   image.Rect(face.Min.X, face.Min.Y, face.Max.X, plotBot),
+			Type:   ActionOpenChihirosDetail,
+			Widget: wd,
+		})
+	} else {
+		r.hits = append(r.hits, HitAction{
+			Rect:   image.Rect(face.Min.X, face.Min.Y, face.Max.X, face.Max.Y-44),
+			Type:   ActionOpenChihirosDetail,
+			Widget: wd,
+		})
+	}
 
 	type chBtn struct {
 		label  string
 		act    string
 		lvl    int
 		active bool
+		open   bool
 	}
 	btns := []chBtn{
-		{"Vyp", "off", 0, st.Mode == "manual" && curLvl == 0},
-		{"30%", "manual", 30, st.Mode == "manual" && curLvl == 30},
-		{"60%", "manual", 60, st.Mode == "manual" && curLvl == 60},
-		{"100%", "manual", 100, st.Mode == "manual" && curLvl == 100},
-		{"Auto", "schedule", 0, st.Mode == "auto"},
+		{"Vyp", "off", 0, st.Mode == "manual" && curLvl == 0, false},
+		{"30%", "manual", 30, st.Mode == "manual" && curLvl == 30, false},
+		{"60%", "manual", 60, st.Mode == "manual" && curLvl == 60, false},
+		{"100%", "manual", 100, st.Mode == "manual" && curLvl == 100, false},
+		{"Auto", "schedule", 0, st.Mode == "auto", false},
+		{"Čas", "", 0, false, true},
 	}
 
 	btnY0 := face.Max.Y - 40
 	btnY1 := face.Max.Y - 10
-	gap := 5
+	gap := 4
 	innerW := face.Dx() - 20
 	bw := (innerW - gap*(len(btns)-1)) / len(btns)
-	if bw < 28 {
-		bw = 28
+	if bw < 24 {
+		bw = 24
 	}
 	x := face.Min.X + 10
 	for i, b := range btns {
@@ -4177,19 +4475,126 @@ func (r *Renderer) drawChihirosCard(rect image.Rectangle, wd config.WidgetConfig
 		br := image.Rect(x, btnY0, bx1, btnY1)
 		if b.active {
 			fillRoundedRect(r.canvas, br, 6, colBlack)
-			drawCenteredText(r.canvas, r.fonts.bold16, br, colWhite, b.label)
+			drawCenteredText(r.canvas, r.fonts.small, br, colWhite, b.label)
 		} else {
 			fillRoundedRect(r.canvas, br, 6, colBgCanvas)
 			drawRoundedRect(r.canvas, br, 6, 1, colBlack)
-			drawCenteredText(r.canvas, r.fonts.bold16, br, colBlack, b.label)
+			drawCenteredText(r.canvas, r.fonts.small, br, colBlack, b.label)
 		}
-		r.hits = append(r.hits, HitAction{
-			Rect:    br,
-			Type:    ActionChihiros,
-			Widget:  wd,
-			Payload: b.act,
-			IntVal:  b.lvl,
-		})
+		if b.open {
+			r.hits = append(r.hits, HitAction{Rect: br, Type: ActionOpenChihirosDetail, Widget: wd})
+		} else {
+			r.hits = append(r.hits, HitAction{
+				Rect:    br,
+				Type:    ActionChihiros,
+				Widget:  wd,
+				Payload: b.act,
+				IntVal:  b.lvl,
+			})
+		}
 		x = bx1 + gap
 	}
+}
+
+func (r *Renderer) drawChihirosDetailModal(w, top, bottom int, now time.Time) {
+	box := image.Rect(14, top, w-14, bottom)
+	face := drawCardFrame(r.canvas, box, 12, false)
+	d := r.chihirosDraft
+	autoLvl := 80
+	if len(d.AutoLevels) > 0 {
+		autoLvl = d.AutoLevels[0]
+	}
+
+	title := d.Name
+	if strings.TrimSpace(title) == "" {
+		title = "Akvárium Chihiros"
+	}
+	drawIconBadge(r.canvas, face.Min.X+28, face.Min.Y+28, 16, "sun", false)
+	drawText(r.canvas, r.fonts.bold20, face.Min.X+52, face.Min.Y+35, colBlack,
+		truncateText(r.fonts.bold20, title+" — Cyklus světla", maxInt(40, face.Dx()-180)))
+
+	closeR := image.Rect(face.Max.X-108, face.Min.Y+12, face.Max.X-14, face.Min.Y+44)
+	fillRoundedRect(r.canvas, closeR, 8, colBgCanvas)
+	drawRoundedRect(r.canvas, closeR, 8, 1, colBlack)
+	drawCenteredText(r.canvas, r.fonts.bold16, closeR, colBlack, "Zavřít")
+	r.hits = append(r.hits, HitAction{Rect: closeR, Type: ActionCloseDetail})
+
+	var mode string
+	var manLvl int
+	if r.bleSvc != nil {
+		st := r.bleSvc.ChihirosStatus()
+		mode = st.Mode
+		if len(st.ManualLevels) > 0 {
+			manLvl = st.ManualLevels[0]
+		}
+	}
+
+	graphH := clampInt((face.Dy()*34)/100, 120, 210)
+	graphR := image.Rect(face.Min.X+16, face.Min.Y+54, face.Max.X-16, face.Min.Y+54+graphH)
+	r.drawChihirosCycleGraph(graphR, d.Sunrise, d.Sunset, d.RampMinutes, autoLvl, mode, manLvl, now, true)
+
+	// Schedule editor rows
+	rowY := graphR.Max.Y + 14
+	rowH := 42
+	rowGap := 10
+	colW := (face.Dx() - 48) / 2
+	if face.Dx() < 520 {
+		colW = face.Dx() - 32
+	}
+
+	type editRow struct {
+		label string
+		val   string
+		field string
+		step  int
+	}
+	rows := []editRow{
+		{"Východ", d.Sunrise, "sunrise", 15},
+		{"Západ", d.Sunset, "sunset", 15},
+		{"Náběh", fmt.Sprintf("%d min", d.RampMinutes), "ramp", 5},
+		{"Max jas", fmt.Sprintf("%d %%", autoLvl), "level", 10},
+	}
+
+	for i, er := range rows {
+		col := i % 2
+		rIdx := i / 2
+		if face.Dx() < 520 {
+			col = 0
+			rIdx = i
+		}
+		rx := face.Min.X + 16 + col*(colW+16)
+		ry := rowY + rIdx*(rowH+rowGap)
+		if ry+rowH > face.Max.Y-64 {
+			break
+		}
+		rowBox := image.Rect(rx, ry, rx+colW, ry+rowH)
+		fillRoundedRect(r.canvas, rowBox, 8, colBgCanvas)
+		drawRoundedRect(r.canvas, rowBox, 8, 1, colMidGray)
+
+		drawText(r.canvas, r.fonts.bold16, rx+10, ry+26, colBlack, er.label)
+		minusR := image.Rect(rx+colW-154, ry+5, rx+colW-114, ry+rowH-5)
+		valR := image.Rect(rx+colW-112, ry+5, rx+colW-48, ry+rowH-5)
+		plusR := image.Rect(rx+colW-46, ry+5, rx+colW-6, ry+rowH-5)
+
+		fillRoundedRect(r.canvas, minusR, 6, colWhite)
+		drawRoundedRect(r.canvas, minusR, 6, 1, colBlack)
+		drawCenteredText(r.canvas, r.fonts.bold16, minusR, colBlack, "−")
+
+		drawCenteredText(r.canvas, r.fonts.bold16, valR, colBlack, er.val)
+
+		fillRoundedRect(r.canvas, plusR, 6, colWhite)
+		drawRoundedRect(r.canvas, plusR, 6, 1, colBlack)
+		drawCenteredText(r.canvas, r.fonts.bold16, plusR, colBlack, "+")
+
+		r.hits = append(r.hits,
+			HitAction{Rect: minusR, Type: ActionChihirosEdit, Payload: er.field, IntVal: -er.step},
+			HitAction{Rect: plusR, Type: ActionChihirosEdit, Payload: er.field, IntVal: er.step},
+		)
+	}
+
+	// Bottom save & sync button
+	saveR := image.Rect(face.Min.X+16, face.Max.Y-54, face.Max.X-16, face.Max.Y-14)
+	fillRoundedRect(r.canvas, saveR, 8, colBlack)
+	drawCenteredText(r.canvas, r.fonts.bold16, saveR, colWhite, "Uložit rozvrh & nahrát do světla (Auto)")
+	r.hits = append(r.hits, HitAction{Rect: saveR, Type: ActionChihirosSaveAndSync})
 }
