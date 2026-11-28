@@ -1551,3 +1551,60 @@ func TestRendererChecklistSpotImageWebhooksAndPageSwitch(t *testing.T) {
 		t.Fatalf("SetActivePageBySelector('1') failed: ok=%v pid=%q", ok2, pid2)
 	}
 }
+
+func TestRendererWidgetFormulasAndHistory(t *testing.T) {
+	cfg := config.DefaultConfig()
+	cfg.Pages = []config.PageConfig{
+		{
+			ID:      "p_formula",
+			Title:   "Formulas",
+			Columns: 2,
+			Widgets: []config.WidgetConfig{
+				{
+					ID:               "temp_scaled",
+					Type:             "sensor",
+					Label:            "Temp",
+					StateTopic:       "modbus/reg1",
+					StateJSONPath:    "$.raw",
+					StateFormula:     "s16(x) / 100",
+					Precision:        config.IntPtr(2),
+					Unit:             "°C",
+					SecondaryTopic:   "modbus/reg1",
+					SecondaryJSONPath: "$.flags",
+					SecondaryFormula: "(x >> 4) & 0x0F",
+					SecondaryUnit:    "",
+				},
+				{
+					ID:           "bit_sw",
+					Type:         "switch",
+					Label:        "Relay",
+					StateTopic:   "modbus/status",
+					StateFormula: "bit(x, 2)",
+					ValueOn:      "1",
+					ValueOff:     "0",
+				},
+			},
+		},
+	}
+	if err := cfg.NormalizeAndValidate(); err != nil {
+		t.Fatal(err)
+	}
+	mq := mqtt.NewManager(cfg, nil, mqtt.CommandHandler{})
+	mq.SetLocalValue("", "modbus/reg1", `{"raw": 2350, "flags": 178}`) // 2350/100=23.50, (178>>4)&0xF = 11
+	mq.SetLocalValue("", "modbus/reg1", `{"raw": 2410, "flags": 178}`)
+	mq.SetLocalValue("", "modbus/status", "0x04") // bit 2 = 1 -> ON
+
+	r, err := NewRenderer(cfg, mq, &kindle.System{}, Controller{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	img, _ := r.Render()
+	if img == nil {
+		t.Fatal("expected rendered formula frame")
+	}
+
+	pts := mq.GetHistoryFormula("", "modbus/reg1", "$.raw", "s16(x) / 100", 10)
+	if len(pts) != 2 || pts[0].Value != 23.5 || pts[1].Value != 24.1 {
+		t.Fatalf("expected scaled history [23.5, 24.1], got %+v", pts)
+	}
+}

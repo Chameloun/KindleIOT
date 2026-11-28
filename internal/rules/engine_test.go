@@ -144,6 +144,39 @@ func TestRulesEngineTriggersAndGuards(t *testing.T) {
 	}
 }
 
+func TestRulesEngineWithBitwiseAndScalingFormula(t *testing.T) {
+	var notices []string
+	cfg := &config.Config{
+		MQTT: config.MQTTConfig{ID: "default", Broker: "tcp://127.0.0.1:1883"},
+		Rules: []config.RuleConfig{
+			{
+				ID:          "r_bit",
+				Name:        "Bit 2 active",
+				Enabled:     true,
+				Trigger:     "topic_eq",
+				Topic:       "plc/status",
+				Formula:     "bit(x, 2)",
+				Value:       "1",
+				CooldownSec: 1,
+				ActionType:  "notify",
+				NotifyText:  "Alarm bit 2!",
+			},
+		},
+	}
+	eng := NewEngine(cfg, Executor{
+		ShowNotify: func(txt string, _ time.Duration) { notices = append(notices, txt) },
+	})
+	t0 := time.Date(2026, 11, 28, 12, 0, 0, 0, time.Local)
+	eng.HandleTopic(t0, "default", "plc/status", "0x03") // bits 0,1 set, bit 2 = 0
+	if len(notices) != 0 {
+		t.Fatalf("expected no trigger for 0x03, got %v", notices)
+	}
+	eng.HandleTopic(t0.Add(2*time.Second), "default", "plc/status", "0x07") // bit 2 = 1
+	if len(notices) != 1 || notices[0] != "Alarm bit 2!" {
+		t.Fatalf("expected trigger for bit 2 on 0x07, got %v", notices)
+	}
+}
+
 func TestBatteryGuardHysteresisAndRetry(t *testing.T) {
 	var actions []string
 	var mqttMsgs []string

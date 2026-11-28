@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"kindleiot/internal/config"
+	"kindleiot/internal/expr"
 	"kindleiot/internal/mqtt"
 )
 
@@ -185,7 +186,7 @@ func (e *Engine) HandleTopic(now time.Time, brokerID, topic, payload string) {
 				continue
 			}
 
-			val := mqtt.ExtractValue(payload, r.JSONPath)
+			val := expr.Apply(mqtt.ExtractValue(payload, r.JSONPath), r.Formula)
 			matched := evalTopicCondition(r, val)
 			wasMatched := e.topicMatched[r.ID]
 			e.topicMatched[r.ID] = matched

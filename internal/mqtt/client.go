@@ -15,6 +15,7 @@ import (
 	paho "github.com/eclipse/paho.mqtt.golang"
 
 	"kindleiot/internal/config"
+	"kindleiot/internal/expr"
 )
 
 // TopicValue stores the latest received payload for an MQTT topic.
@@ -395,13 +396,18 @@ type HistoryPoint struct {
 
 // GetHistory returns up to maxPoints numeric values extracted from recent payloads on topic.
 func (c *Client) GetHistory(topic, jsonPath string, maxPoints int) []HistoryPoint {
+	return c.GetHistoryFormula(topic, jsonPath, "", maxPoints)
+}
+
+// GetHistoryFormula returns up to maxPoints numeric values extracted and transformed by formula.
+func (c *Client) GetHistoryFormula(topic, jsonPath, formula string, maxPoints int) []HistoryPoint {
 	c.mu.RLock()
 	raw := append([]TopicValue(nil), c.history[topic]...)
 	c.mu.RUnlock()
 
 	var pts []HistoryPoint
 	for _, tv := range raw {
-		s := ExtractValue(tv.Payload, jsonPath)
+		s := expr.Apply(ExtractValue(tv.Payload, jsonPath), formula)
 		if v, err := strconv.ParseFloat(s, 64); err == nil && !math.IsNaN(v) && !math.IsInf(v, 0) {
 			pts = append(pts, HistoryPoint{Value: v, Time: tv.UpdatedAt})
 		}

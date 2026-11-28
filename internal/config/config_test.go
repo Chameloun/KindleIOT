@@ -546,3 +546,70 @@ pages:
 		}
 	}
 }
+
+func TestFormulaValidationInConfig(t *testing.T) {
+	okCfg := []byte(`
+mqtt:
+  broker: tcp://10.0.0.5:1883
+rules:
+  - name: High byte
+    enabled: true
+    trigger: topic_gt
+    topic: sensor/packed
+    formula: "(x >> 8) & 0xFF"
+    threshold: 25
+    action_type: notify
+    notify_text: Hot
+pages:
+  - id: p1
+    widgets:
+      - id: s1
+        type: sensor
+        label: Scaled
+        state_topic: sensor/packed
+        state_formula: "s16(x) / 100"
+        secondary_topic: sensor/packed
+        secondary_formula: "byte(x, 0)"
+`)
+	if _, err := Parse(okCfg); err != nil {
+		t.Fatalf("expected valid formulas to parse, got %v", err)
+	}
+
+	badWidget := []byte(`
+mqtt:
+  broker: tcp://10.0.0.5:1883
+pages:
+  - id: p1
+    widgets:
+      - id: s1
+        type: sensor
+        label: Bad
+        state_topic: t/1
+        state_formula: "unknown_func(x)"
+`)
+	if _, err := Parse(badWidget); err == nil {
+		t.Fatalf("expected error on invalid widget state_formula")
+	}
+
+	badRule := []byte(`
+mqtt:
+  broker: tcp://10.0.0.5:1883
+rules:
+  - trigger: topic_gt
+    topic: t/1
+    formula: "x /"
+    threshold: 1
+    action_type: notify
+    notify_text: x
+pages:
+  - id: p1
+    widgets:
+      - id: s1
+        type: sensor
+        label: Ok
+        state_topic: t/1
+`)
+	if _, err := Parse(badRule); err == nil {
+		t.Fatalf("expected error on invalid rule formula")
+	}
+}

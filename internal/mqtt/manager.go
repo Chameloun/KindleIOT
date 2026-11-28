@@ -171,11 +171,16 @@ func (m *Manager) SetLocalValue(brokerID, topic, payload string) {
 
 // GetHistory returns recent numeric samples for topic on brokerID.
 func (m *Manager) GetHistory(brokerID, topic, jsonPath string, maxPoints int) []HistoryPoint {
+	return m.GetHistoryFormula(brokerID, topic, jsonPath, "", maxPoints)
+}
+
+// GetHistoryFormula returns recent numeric samples for topic on brokerID transformed by formula.
+func (m *Manager) GetHistoryFormula(brokerID, topic, jsonPath, formula string, maxPoints int) []HistoryPoint {
 	cl, _ := m.resolveClient(brokerID)
 	if cl == nil {
 		return nil
 	}
-	return cl.GetHistory(topic, jsonPath, maxPoints)
+	return cl.GetHistoryFormula(topic, jsonPath, formula, maxPoints)
 }
 
 // Publish sends an MQTT message to the specified brokerID.

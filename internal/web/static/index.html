@@ -2884,6 +2884,25 @@
           </label>
         `;
       };
+      const renderFormulaBox = (fieldKey, curVal, labelText) => `
+        <div class="field full" style="background:#f8f9fa; border:1px solid #d0d5dd; border-radius:6px; padding:8px;">
+          <label class="field" style="margin-bottom:5px;">${escapeHtml(labelText)}
+            <input type="text" style="font-family:ui-monospace, monospace;" value="${escapeAttr(curVal || '')}" placeholder="x / 100   |   (x >> 4) & 0x0F   |   bit(x, 0)" oninput="_setW('${fieldKey}', this.value)" />
+          </label>
+          <select style="font-size:12px; padding:4px 6px;" onchange="if(this.value){ _setW('${fieldKey}', this.value); this.value=''; renderInspector(); }">
+            <option value="">${escapeHtml(t('insp.formulaPresetChoose'))}</option>
+            <option value="x / 100">${escapeHtml(t('insp.f.div100'))}</option>
+            <option value="x / 10">${escapeHtml(t('insp.f.div10'))}</option>
+            <option value="x * 100">${escapeHtml(t('insp.f.mul100'))}</option>
+            <option value="s16(x) / 10">${escapeHtml(t('insp.f.s16div10'))}</option>
+            <option value="bit(x, 0)">${escapeHtml(t('insp.f.bit0'))}</option>
+            <option value="x & 0xFF">${escapeHtml(t('insp.f.lowByte'))}</option>
+            <option value="(x >> 8) & 0xFF">${escapeHtml(t('insp.f.highByte'))}</option>
+            <option value="bits(x, 4, 4)">${escapeHtml(t('insp.f.highNibble'))}</option>
+          </select>
+          <div class="hint" style="margin-top:4px;">${escapeHtml(t('insp.formulaHint'))}</div>
+        </div>
+      `;
       window._changeVizType = (newType) => {
         w.type = newType;
         if (newType === 'gauge' && !w.max && !w.min) { w.min = 0; w.max = 100; }
@@ -2910,6 +2929,7 @@
           <label class="field full">${escapeHtml(t('insp.jsonPathOpt'))}
             <input type="text" value="${escapeAttr(w.state_json_path || '')}" oninput="_setW('state_json_path', this.value)" />
           </label>
+          ${renderFormulaBox('state_formula', w.state_formula, t('insp.formula'))}
           <label class="field full">${escapeHtml(t('insp.cmdTopic'))}
             <input type="text" list="knownTopics" value="${escapeAttr(w.command_topic || '')}" oninput="_setW('command_topic', this.value)" />
           </label>
@@ -3032,6 +3052,7 @@
           <label class="field full">${escapeHtml(t('insp.jsonPathOpt'))}
             <input type="text" value="${escapeAttr(w.state_json_path || '')}" oninput="_setW('state_json_path', this.value)" />
           </label>
+          ${renderFormulaBox('state_formula', w.state_formula, t('insp.formula'))}
           <label class="field full">${escapeHtml(t('insp.cmdTopic'))}
             <input type="text" list="knownTopics" value="${escapeAttr(w.command_topic || '')}" oninput="_setW('command_topic', this.value)" />
           </label>
@@ -3064,6 +3085,7 @@
             <input type="text" value="${escapeAttr(w.unit || '')}" placeholder="°C, W, %" oninput="_setW('unit', this.value)" />
           </label>
           ${renderPrecisionSelect('precision', w.precision, t('insp.decimals'), true)}
+          ${renderFormulaBox('state_formula', w.state_formula, t('insp.formula'))}
           ${(w.type === 'gauge' || w.type === 'chart') ? `
             <label class="field">${escapeHtml(t('insp.rangeMin'))} ${w.type==='chart'?escapeHtml(t('insp.auto0')):''}
               <input type="number" step="any" value="${w.min ?? 0}" oninput="_setW('min', parseFloat(this.value)||0)" />
@@ -3090,6 +3112,9 @@
               <input type="text" value="${escapeAttr(w.secondary_unit || '')}" oninput="_setW('secondary_unit', this.value)" />
             </label>
             ${renderPrecisionSelect('secondary_precision', w.secondary_precision, t('insp.secDecimals'), true)}
+            <label class="field full">${escapeHtml(t('insp.secFormula'))}
+              <input type="text" style="font-family:ui-monospace, monospace;" value="${escapeAttr(w.secondary_formula || '')}" placeholder="x / 10" oninput="_setW('secondary_formula', this.value)" />
+            </label>
           `}
           <details class="full" style="background:#f8f9fa; border:1px solid #d0d5dd; border-radius:6px; padding:8px;" ${w.http_url?'open':''}>
             <summary style="cursor:pointer; font-size:12px; font-weight:700;">${escapeHtml(t('insp.httpHeading'))}</summary>
@@ -3866,6 +3891,9 @@
             </label>
             <label class="field">${escapeHtml(t('set.rulesJsonPath'))}
               <input type="text" value="${escapeAttr(r.json_path || '')}" placeholder="$.contact" oninput="cfg.rules[${i}].json_path=this.value; markDirty(true);" />
+            </label>
+            <label class="field">${escapeHtml(t('set.rulesFormula'))}
+              <input type="text" style="font-family:ui-monospace, monospace;" value="${escapeAttr(r.formula || '')}" placeholder="bit(x, 0)  |  x / 100" oninput="cfg.rules[${i}].formula=this.value; markDirty(true);" />
             </label>
             ${r.trigger === 'topic_eq'
               ? `<label class="field">${escapeHtml(t('set.rulesValue'))}<input type="text" value="${escapeAttr(r.value || '')}" placeholder="ON" oninput="cfg.rules[${i}].value=this.value; markDirty(true);" /></label>`

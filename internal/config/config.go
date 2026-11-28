@@ -8,6 +8,8 @@ import (
 	"strings"
 
 	"gopkg.in/yaml.v3"
+
+	"kindleiot/internal/expr"
 )
 
 // Config defines the complete KindleIOT application configuration.
@@ -73,6 +75,7 @@ type RuleConfig struct {
 	BrokerID      string  `yaml:"broker_id,omitempty" json:"broker_id,omitempty"`
 	Topic         string  `yaml:"topic,omitempty" json:"topic,omitempty"`
 	JSONPath      string  `yaml:"json_path,omitempty" json:"json_path,omitempty"`
+	Formula       string  `yaml:"formula,omitempty" json:"formula,omitempty"`
 	Value         string  `yaml:"value,omitempty" json:"value,omitempty"`
 	Threshold     float64 `yaml:"threshold,omitempty" json:"threshold,omitempty"`
 	Hour          int     `yaml:"hour,omitempty" json:"hour,omitempty"`
@@ -343,6 +346,7 @@ type WidgetConfig struct {
 	GridRow            *int              `yaml:"grid_row,omitempty" json:"grid_row,omitempty"`
 	StateTopic         string            `yaml:"state_topic,omitempty" json:"state_topic,omitempty"`
 	StateJSONPath      string            `yaml:"state_json_path,omitempty" json:"state_json_path,omitempty"`
+	StateFormula       string            `yaml:"state_formula,omitempty" json:"state_formula,omitempty"`
 	CommandTopic       string            `yaml:"command_topic,omitempty" json:"command_topic,omitempty"`
 	Payload            string            `yaml:"payload,omitempty" json:"payload,omitempty"`
 	PayloadOn          string            `yaml:"payload_on,omitempty" json:"payload_on,omitempty"`
@@ -359,6 +363,7 @@ type WidgetConfig struct {
 	CommandTemplate    string            `yaml:"command_template,omitempty" json:"command_template,omitempty"`
 	SecondaryTopic     string            `yaml:"secondary_topic,omitempty" json:"secondary_topic,omitempty"`
 	SecondaryJSONPath  string            `yaml:"secondary_json_path,omitempty" json:"secondary_json_path,omitempty"`
+	SecondaryFormula   string            `yaml:"secondary_formula,omitempty" json:"secondary_formula,omitempty"`
 	SecondaryPrecision *int              `yaml:"secondary_precision,omitempty" json:"secondary_precision,omitempty"`
 	SecondaryUnit      string            `yaml:"secondary_unit,omitempty" json:"secondary_unit,omitempty"`
 	ValueMap           map[string]string `yaml:"value_map,omitempty" json:"value_map,omitempty"`
@@ -940,6 +945,10 @@ func (c *Config) NormalizeAndValidate() error {
 			r.State = "ON"
 		}
 		r.Brightness = clampInt(r.Brightness, 0, 24)
+		r.Formula = strings.TrimSpace(r.Formula)
+		if err := expr.Validate(r.Formula); err != nil {
+			return fmt.Errorf("rule %q has invalid formula %q: %w", r.ID, r.Formula, err)
+		}
 	}
 
 	if strings.TrimSpace(c.Device.Title) == "" {
@@ -1050,6 +1059,14 @@ func normalizeWidget(w *WidgetConfig, prefix string, idx int, maxCols, maxRows i
 	if w.SecondaryPrecision != nil {
 		v := clampInt(*w.SecondaryPrecision, 0, 6)
 		w.SecondaryPrecision = &v
+	}
+	w.StateFormula = strings.TrimSpace(w.StateFormula)
+	if err := expr.Validate(w.StateFormula); err != nil {
+		return fmt.Errorf("widget %q has invalid state_formula %q: %w", w.ID, w.StateFormula, err)
+	}
+	w.SecondaryFormula = strings.TrimSpace(w.SecondaryFormula)
+	if err := expr.Validate(w.SecondaryFormula); err != nil {
+		return fmt.Errorf("widget %q has invalid secondary_formula %q: %w", w.ID, w.SecondaryFormula, err)
 	}
 	w.HTTPURL = strings.TrimSpace(w.HTTPURL)
 	if w.HTTPURL != "" {

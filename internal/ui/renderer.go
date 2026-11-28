@@ -20,6 +20,7 @@ import (
 	"kindleiot/internal/calendar"
 	"kindleiot/internal/checklist"
 	"kindleiot/internal/config"
+	"kindleiot/internal/expr"
 	"kindleiot/internal/httppoll"
 	"kindleiot/internal/imgfetch"
 	"kindleiot/internal/kindle"
@@ -374,7 +375,7 @@ func (r *Renderer) EvaluateAlerts() []string {
 		if !ok {
 			return
 		}
-		raw := mqtt.ExtractValue(tv.Payload, w.StateJSONPath)
+		raw := extractWidgetValue(tv.Payload, w.StateJSONPath, w.StateFormula)
 		f, err := strconv.ParseFloat(raw, 64)
 		if err != nil {
 			return
@@ -405,6 +406,10 @@ func (r *Renderer) EvaluateAlerts() []string {
 	return triggeredMsgs
 }
 
+func extractWidgetValue(payload, jsonPath, formula string) string {
+	return expr.Apply(mqtt.ExtractValue(payload, jsonPath), formula)
+}
+
 func (r *Renderer) isWidgetAlerting(wd config.WidgetConfig) (bool, string) {
 	if !wd.AlertEnabled {
 		return false, ""
@@ -413,7 +418,7 @@ func (r *Renderer) isWidgetAlerting(wd config.WidgetConfig) (bool, string) {
 	if !ok {
 		return false, ""
 	}
-	raw := mqtt.ExtractValue(tv.Payload, wd.StateJSONPath)
+	raw := extractWidgetValue(tv.Payload, wd.StateJSONPath, wd.StateFormula)
 	f, err := strconv.ParseFloat(raw, 64)
 	if err != nil {
 		return false, ""
@@ -908,7 +913,7 @@ func (r *Renderer) drawSwitchCard(rect image.Rectangle, wd config.WidgetConfig) 
 	hasVal := false
 	if tv, ok := r.mq.GetTopic(wd.BrokerID, wd.StateTopic); ok {
 		hasVal = true
-		val := mqtt.ExtractValue(tv.Payload, wd.StateJSONPath)
+		val := extractWidgetValue(tv.Payload, wd.StateJSONPath, wd.StateFormula)
 		isOn = strings.EqualFold(val, wd.ValueOn)
 	}
 
@@ -1005,7 +1010,7 @@ func (r *Renderer) drawButtonCard(rect image.Rectangle, wd config.WidgetConfig, 
 	}
 	if wd.StateTopic != "" {
 		if tv, ok := r.mq.GetTopic(wd.BrokerID, wd.StateTopic); ok {
-			val := mqtt.ExtractValue(tv.Payload, wd.StateJSONPath)
+			val := extractWidgetValue(tv.Payload, wd.StateJSONPath, wd.StateFormula)
 			if mapped, exists := wd.ValueMap[val]; exists {
 				val = mapped
 			}
@@ -1053,7 +1058,7 @@ func (r *Renderer) drawStepperCard(rect image.Rectangle, wd config.WidgetConfig)
 	var curVal float64
 	hasVal := false
 	if tv, ok := r.mq.GetTopic(wd.BrokerID, wd.StateTopic); ok {
-		raw := mqtt.ExtractValue(tv.Payload, wd.StateJSONPath)
+		raw := extractWidgetValue(tv.Payload, wd.StateJSONPath, wd.StateFormula)
 		if f, err := strconv.ParseFloat(raw, 64); err == nil {
 			curVal = f
 			hasVal = true
@@ -1155,7 +1160,7 @@ func (r *Renderer) drawSensorCard(rect image.Rectangle, wd config.WidgetConfig, 
 	stale := false
 
 	if tv, ok := r.mq.GetTopic(wd.BrokerID, wd.StateTopic); ok {
-		raw := mqtt.ExtractValue(tv.Payload, wd.StateJSONPath)
+		raw := extractWidgetValue(tv.Payload, wd.StateJSONPath, wd.StateFormula)
 		valText = formatWidgetValue(raw, wd)
 
 		age := now.Sub(tv.UpdatedAt)
@@ -1179,7 +1184,7 @@ func (r *Renderer) drawSensorCard(rect image.Rectangle, wd config.WidgetConfig, 
 
 	var pts []mqtt.HistoryPoint
 	if face.Dy() >= 220 && wd.StateTopic != "" {
-		pts = r.mq.GetHistory(wd.BrokerID, wd.StateTopic, wd.StateJSONPath, 40)
+		pts = r.mq.GetHistoryFormula(wd.BrokerID, wd.StateTopic, wd.StateJSONPath, wd.StateFormula, 40)
 	}
 	if len(pts) >= 2 {
 		readRect := image.Rect(face.Min.X+10, face.Min.Y+42, face.Max.X-10, face.Min.Y+96)
@@ -1206,7 +1211,7 @@ func (r *Renderer) drawSensorCard(rect image.Rectangle, wd config.WidgetConfig, 
 	if wd.SecondaryTopic != "" {
 		secText := "—"
 		if tv2, ok := r.mq.GetTopic(wd.BrokerID, wd.SecondaryTopic); ok {
-			raw2 := mqtt.ExtractValue(tv2.Payload, wd.SecondaryJSONPath)
+			raw2 := extractWidgetValue(tv2.Payload, wd.SecondaryJSONPath, wd.SecondaryFormula)
 			secText = formatSecondaryValue(raw2, wd)
 		}
 		pillW := minInt(face.Dx()/2, font.MeasureString(r.fonts.bold16, secText).Ceil()+18)
@@ -1255,7 +1260,7 @@ func (r *Renderer) drawGaugeCard(rect image.Rectangle, wd config.WidgetConfig) {
 	hasVal := false
 	valText := "—"
 	if tv, ok := r.mq.GetTopic(wd.BrokerID, wd.StateTopic); ok {
-		raw := mqtt.ExtractValue(tv.Payload, wd.StateJSONPath)
+		raw := extractWidgetValue(tv.Payload, wd.StateJSONPath, wd.StateFormula)
 		if f, err := strconv.ParseFloat(raw, 64); err == nil {
 			curVal = f
 			hasVal = true
@@ -1343,12 +1348,12 @@ func (r *Renderer) drawChartCard(rect image.Rectangle, wd config.WidgetConfig) {
 	drawText(r.canvas, r.fonts.bold16, hdr.Min.X+36, hdr.Min.Y+22, hdrFg,
 		truncateText(r.fonts.bold16, lblText, face.Dx()/2))
 
-	pts := r.mq.GetHistory(wd.BrokerID, wd.StateTopic, wd.StateJSONPath, 60)
+	pts := r.mq.GetHistoryFormula(wd.BrokerID, wd.StateTopic, wd.StateJSONPath, wd.StateFormula, 60)
 	valText := "—"
 	if len(pts) > 0 {
 		valText = formatNumber(pts[len(pts)-1].Value, wd.EffectivePrecision()) + suffixUnit(wd.Unit)
 	} else if tv, ok := r.mq.GetTopic(wd.BrokerID, wd.StateTopic); ok {
-		raw := mqtt.ExtractValue(tv.Payload, wd.StateJSONPath)
+		raw := extractWidgetValue(tv.Payload, wd.StateJSONPath, wd.StateFormula)
 		valText = formatWidgetValue(raw, wd)
 	}
 
@@ -1513,7 +1518,7 @@ func (r *Renderer) drawFloorplanPage(w, top, bottom int, page config.PageConfig,
 			confirming := wd.Type == "button" && r.confirmID == wd.ID && now.Before(r.confirmUntil)
 			if wd.Type == "switch" {
 				if tv, ok := r.mq.GetTopic(wd.BrokerID, wd.StateTopic); ok {
-					isOn = strings.EqualFold(mqtt.ExtractValue(tv.Payload, wd.StateJSONPath), wd.ValueOn)
+					isOn = strings.EqualFold(extractWidgetValue(tv.Payload, wd.StateJSONPath, wd.StateFormula), wd.ValueOn)
 				}
 			}
 			active := isOn || confirming
@@ -1543,7 +1548,7 @@ func (r *Renderer) drawFloorplanPage(w, top, bottom int, page config.PageConfig,
 		} else {
 			valText := "—"
 			if tv, ok := r.mq.GetTopic(wd.BrokerID, wd.StateTopic); ok {
-				raw := mqtt.ExtractValue(tv.Payload, wd.StateJSONPath)
+				raw := extractWidgetValue(tv.Payload, wd.StateJSONPath, wd.StateFormula)
 				valText = formatWidgetValue(raw, wd)
 			}
 			alerting, _ := r.isWidgetAlerting(wd)
@@ -1572,7 +1577,7 @@ func (r *Renderer) drawSelectCard(rect image.Rectangle, wd config.WidgetConfig) 
 
 	curVal := ""
 	if tv, ok := r.mq.GetTopic(wd.BrokerID, wd.StateTopic); ok {
-		curVal = mqtt.ExtractValue(tv.Payload, wd.StateJSONPath)
+		curVal = extractWidgetValue(tv.Payload, wd.StateJSONPath, wd.StateFormula)
 	}
 
 	n := len(wd.Options)
@@ -2012,7 +2017,7 @@ func (r *Renderer) dispatchActionLocked(matched HitAction, now time.Time) bool {
 func (r *Renderer) executeSwitchToggle(wd config.WidgetConfig) {
 	isOn := false
 	if tv, ok := r.mq.GetTopic(wd.BrokerID, wd.StateTopic); ok {
-		val := mqtt.ExtractValue(tv.Payload, wd.StateJSONPath)
+		val := extractWidgetValue(tv.Payload, wd.StateJSONPath, wd.StateFormula)
 		isOn = strings.EqualFold(val, wd.ValueOn)
 	}
 	turnOn := !isOn
@@ -2084,7 +2089,7 @@ func (r *Renderer) fireWebhookAsync(method, rawURL, body string, headers map[str
 func (r *Renderer) executeStepper(wd config.WidgetConfig, delta float64) {
 	cur := wd.Min
 	if tv, ok := r.mq.GetTopic(wd.BrokerID, wd.StateTopic); ok {
-		raw := mqtt.ExtractValue(tv.Payload, wd.StateJSONPath)
+		raw := extractWidgetValue(tv.Payload, wd.StateJSONPath, wd.StateFormula)
 		if f, err := strconv.ParseFloat(raw, 64); err == nil {
 			cur = f
 		}
@@ -2378,7 +2383,7 @@ func drawVerticalArea(img *image.Gray, p0, p1 image.Point, baseY int, c color.Gr
 }
 
 func (r *Renderer) sensorTrend(wd config.WidgetConfig) string {
-	pts := r.mq.GetHistory(wd.BrokerID, wd.StateTopic, wd.StateJSONPath, 12)
+	pts := r.mq.GetHistoryFormula(wd.BrokerID, wd.StateTopic, wd.StateJSONPath, wd.StateFormula, 12)
 	if len(pts) < 2 {
 		return ""
 	}
@@ -3114,11 +3119,11 @@ func (r *Renderer) drawSensorDetailModal(w, top, bottom int, wd config.WidgetCon
 	drawRoundedButton(r.canvas, closeBtn, 7, r.fonts.bold16, tr.CloseBtn, true)
 	r.hits = append(r.hits, HitAction{Rect: closeBtn, Type: ActionCloseDetail})
 
-	pts := r.mq.GetHistory(wd.BrokerID, wd.StateTopic, wd.StateJSONPath, 120)
+	pts := r.mq.GetHistoryFormula(wd.BrokerID, wd.StateTopic, wd.StateJSONPath, wd.StateFormula, 120)
 	curText := "—"
 	ageText := tr.NoData
 	if tv, ok := r.mq.GetTopic(wd.BrokerID, wd.StateTopic); ok {
-		raw := mqtt.ExtractValue(tv.Payload, wd.StateJSONPath)
+		raw := extractWidgetValue(tv.Payload, wd.StateJSONPath, wd.StateFormula)
 		curText = formatWidgetValue(raw, wd)
 		ageText = tr.UpdatedPrefix + formatAgeLang(now.Sub(tv.UpdatedAt), tr)
 	}
@@ -3349,12 +3354,12 @@ func (r *Renderer) drawStandbyWidgetCard(rect image.Rectangle, wd config.WidgetC
 	if wd.Type == "switch" {
 		valText = tr.SwitchOff
 		if tv, ok := r.mq.GetTopic(wd.BrokerID, wd.StateTopic); ok {
-			if strings.EqualFold(mqtt.ExtractValue(tv.Payload, wd.StateJSONPath), wd.ValueOn) {
+			if strings.EqualFold(extractWidgetValue(tv.Payload, wd.StateJSONPath, wd.StateFormula), wd.ValueOn) {
 				valText = tr.SwitchOnShort
 			}
 		}
 	} else if tv, ok := r.mq.GetTopic(wd.BrokerID, wd.StateTopic); ok {
-		raw := mqtt.ExtractValue(tv.Payload, wd.StateJSONPath)
+		raw := extractWidgetValue(tv.Payload, wd.StateJSONPath, wd.StateFormula)
 		valText = formatWidgetValue(raw, wd)
 	}
 	if alerting {

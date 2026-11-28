@@ -19,6 +19,7 @@ import (
 	"github.com/brutella/hap/service"
 
 	"kindleiot/internal/config"
+	"kindleiot/internal/expr"
 	"kindleiot/internal/mqtt"
 )
 
@@ -158,7 +159,7 @@ func (b *Bridge) savePersistedStates(states map[string]bool) {
 
 func (b *Bridge) isWidgetOn(w config.WidgetConfig) (bool, bool) {
 	if tv, ok := b.mq.GetTopic(w.BrokerID, w.StateTopic); ok {
-		val := mqtt.ExtractValue(tv.Payload, w.StateJSONPath)
+		val := expr.Apply(mqtt.ExtractValue(tv.Payload, w.StateJSONPath), w.StateFormula)
 		return strings.EqualFold(val, w.ValueOn), true
 	}
 	return false, false
@@ -266,7 +267,7 @@ func (b *Bridge) startLocked() ([]seedTopic, error) {
 			acc.TempSensor.CurrentTemperature.SetMaxValue(100)
 
 			if tv, ok := b.mq.GetTopic(w.BrokerID, w.StateTopic); ok {
-				if f, err := strconv.ParseFloat(mqtt.ExtractValue(tv.Payload, w.StateJSONPath), 64); err == nil {
+				if f, err := strconv.ParseFloat(expr.Apply(mqtt.ExtractValue(tv.Payload, w.StateJSONPath), w.StateFormula), 64); err == nil {
 					acc.TempSensor.CurrentTemperature.SetValue(f)
 				}
 			}
@@ -394,7 +395,7 @@ func (b *Bridge) SyncFromState() {
 
 	for _, t := range temps {
 		if tv, ok := b.mq.GetTopic(t.widget.BrokerID, t.widget.StateTopic); ok {
-			raw := mqtt.ExtractValue(tv.Payload, t.widget.StateJSONPath)
+			raw := expr.Apply(mqtt.ExtractValue(tv.Payload, t.widget.StateJSONPath), t.widget.StateFormula)
 			if f, err := strconv.ParseFloat(raw, 64); err == nil {
 				if t.acc.TempSensor.CurrentTemperature.Value() != f {
 					t.acc.TempSensor.CurrentTemperature.SetValue(f)
