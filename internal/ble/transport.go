@@ -15,3 +15,7 @@ type hciTransport interface {
 	ReadEvent(timeout time.Duration) (evtCode byte, payload []byte, err error)
 	Close() error
 }
+
+type gattTransport interface {
+	WriteGATTBatch(mac string, addrType byte, charUUIDs []string, frames [][]byte) error
+}

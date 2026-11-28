@@ -42,6 +42,8 @@ window.I18N = {
     'pal.checklist.s': 'Interactive to-do list on Kindle',
     'pal.spot_price.t': '⚡ Spot Prices (OTE)',
     'pal.spot_price.s': 'Czech CZK/kWh + 24h bar chart',
+    'pal.chihiros.t': '🐠 Chihiros Aquarium LED',
+    'pal.chihiros.s': 'Manual brightness & Auto schedule (BLE)',
     'pal.image.t': '🖼️ Image / Radar / Cam',
     'pal.image.s': 'HTTP snapshot or ČHMÚ weather radar',
     'pal.http_sensor.t': '🌐 HTTP/JSON Sensor',
@@ -139,6 +141,8 @@ window.I18N = {
     'canvas.t.calendar': 'Calendar',
     'canvas.t.checklist': 'Checklist',
     'canvas.t.spot_price': 'Spot OTE',
+    'canvas.t.chihiros': 'Chihiros LED',
+    'canvas.t.chihiros': 'Chihiros LED',
     'canvas.t.image': 'Image',
 
     'insp.title': 'Selected Widget Properties',
@@ -574,6 +578,7 @@ window.I18N = {
     'act.notify': 'Show Notice Banner',
     'act.brightness': 'Set Frontlight Level',
     'act.standby': 'Switch Standby Mode',
+    'act.chihiros': 'Chihiros Aquarium LED',
 
     'set.otaTitle': '🔄 Firmware OTA, Config Backup & Apple Shortcuts API',
     'set.backupTitle': 'Config Backup & Restore',
@@ -637,6 +642,8 @@ window.I18N = {
     'pal.checklist.s': 'Interaktivní seznam na Kindlu',
     'pal.spot_price.t': '⚡ Spotové ceny (OTE)',
     'pal.spot_price.s': 'Aktuální Kč/kWh + 24h graf',
+    'pal.chihiros.t': '🐠 Akvárium Chihiros LED',
+    'pal.chihiros.s': 'Manuální jas & Auto rozvrh (BLE)',
     'pal.image.t': '🖼️ Obrázek / Radar / Kamera',
     'pal.image.s': 'HTTP snímek nebo radar ČHMÚ',
     'pal.http_sensor.t': '🌐 HTTP/JSON Senzor',
@@ -734,6 +741,8 @@ window.I18N = {
     'canvas.t.calendar': 'Kalendář',
     'canvas.t.checklist': 'Seznam',
     'canvas.t.spot_price': 'Spot OTE',
+    'canvas.t.chihiros': 'Chihiros LED',
+    'canvas.t.chihiros': 'Chihiros LED',
     'canvas.t.image': 'Obrázek',
 
     'insp.title': 'Vlastnosti vybraného prvku',
@@ -1169,6 +1178,7 @@ window.I18N = {
     'act.notify': 'Zobrazit oznámení na displeji',
     'act.brightness': 'Nastavit podsvícení',
     'act.standby': 'Zapnout / vypnout spořič',
+    'act.chihiros': 'Akvárium Chihiros LED',
 
     'set.otaTitle': '🔄 Web OTA aktualizace, Záloha & Apple Zkratky (REST API)',
     'set.backupTitle': 'Záloha a obnova konfigurace',

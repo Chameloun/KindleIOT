@@ -21,6 +21,7 @@ type Executor struct {
 	ShowNotify    func(text string, dur time.Duration)
 	SetBrightness func(level int)
 	SetStandby    func(active bool)
+	ChihirosAction func(mode string, level int)
 }
 
 // ExecutionLog records one recently executed automation rule.
@@ -446,6 +447,10 @@ func execRuleAction(exec Executor, r config.RuleConfig) {
 	case "standby":
 		if exec.SetStandby != nil {
 			exec.SetStandby(r.StandbyActive)
+		}
+	case "chihiros":
+		if exec.ChihirosAction != nil {
+			exec.ChihirosAction(r.State, r.Brightness)
 		}
 	}
 }

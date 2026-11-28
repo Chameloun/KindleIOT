@@ -37,6 +37,8 @@ type Hooks struct {
 	HomeKitStatus      func() homekit.Status
 	ResetHomeKit       func() error
 	BLEStatus          func() ble.Status
+	ChihirosStatus     func() ble.ChihirosStatus
+	ChihirosControl    func(action string, levels []int, sched *config.ChihirosConfig) error
 	ApplyOTA           func(data []byte) error
 	ExpectedArch       string
 	MinOTASize         int
@@ -87,6 +89,8 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("/api/config/import", s.handleConfigImport)
 	mux.HandleFunc("/api/homekit/reset", s.handleHomeKitReset)
 	mux.HandleFunc("/api/ble/status", s.handleBLEStatus)
+	mux.HandleFunc("/api/chihiros/status", s.handleChihirosStatus)
+	mux.HandleFunc("/api/chihiros/control", s.handleChihirosControl)
 	mux.HandleFunc("/api/ota/upload", s.handleOTAUpload)
 	mux.HandleFunc("/api/notify", s.handleNotify)
 	mux.HandleFunc("/api/page", s.handlePageSwitch)
@@ -105,6 +109,66 @@ func (s *Server) handleBLEStatus(w http.ResponseWriter, r *http.Request) {
 		st = s.hooks.BLEStatus()
 	} else {
 		st.LastSeenSec = -1
+	}
+	writeJSON(w, http.StatusOK, st)
+}
+
+func (s *Server) handleChihirosStatus(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	var st ble.ChihirosStatus
+	if s.hooks.ChihirosStatus != nil {
+		st = s.hooks.ChihirosStatus()
+	}
+	writeJSON(w, http.StatusOK, st)
+}
+
+func (s *Server) handleChihirosControl(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	if s.hooks.ChihirosControl == nil {
+		http.Error(w, "chihiros control unavailable", http.StatusServiceUnavailable)
+		return
+	}
+	var req struct {
+		Action      string `json:"action"`
+		Levels      []int  `json:"levels,omitempty"`
+		Sunrise     string `json:"sunrise,omitempty"`
+		Sunset      string `json:"sunset,omitempty"`
+		RampMinutes *int   `json:"ramp_minutes,omitempty"`
+		AutoLevels  []int  `json:"auto_levels,omitempty"`
+		Weekdays    int    `json:"weekdays,omitempty"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		http.Error(w, "invalid json: "+err.Error(), http.StatusBadRequest)
+		return
+	}
+	var sched *config.ChihirosConfig
+	if req.Sunrise != "" || req.Sunset != "" || req.RampMinutes != nil || len(req.AutoLevels) > 0 || req.Weekdays > 0 {
+		sc := config.ChihirosConfig{
+			Sunrise:    req.Sunrise,
+			Sunset:     req.Sunset,
+			AutoLevels: req.AutoLevels,
+			Weekdays:   req.Weekdays,
+		}
+		if req.RampMinutes != nil {
+			sc.RampMinutes = *req.RampMinutes
+		} else {
+			sc.RampMinutes = -1
+		}
+		sched = &sc
+	}
+	if err := s.hooks.ChihirosControl(req.Action, req.Levels, sched); err != nil {
+		http.Error(w, err.Error(), http.StatusBadGateway)
+		return
+	}
+	var st ble.ChihirosStatus
+	if s.hooks.ChihirosStatus != nil {
+		st = s.hooks.ChihirosStatus()
 	}
 	writeJSON(w, http.StatusOK, st)
 }
@@ -181,6 +245,10 @@ func (s *Server) handleStatus(w http.ResponseWriter, r *http.Request) {
 	} else {
 		bleStat.LastSeenSec = -1
 	}
+	var chStat ble.ChihirosStatus
+	if s.hooks.ChihirosStatus != nil {
+		chStat = s.hooks.ChihirosStatus()
+	}
 
 	var spotStat spot.Snapshot
 	if s.hooks.SpotStatus != nil {
@@ -226,6 +294,7 @@ func (s *Server) handleStatus(w http.ResponseWriter, r *http.Request) {
 		"device":           hwStat,
 		"homekit":          hkStat,
 		"ble":              bleStat,
+		"chihiros":         chStat,
 		"spot":             spotStat,
 		"battery_guard":    batGuard,
 		"rules_log":        rulesLog,

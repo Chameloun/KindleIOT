@@ -336,6 +336,8 @@ func resolveWidgetIcon(wd config.WidgetConfig) string {
 		return "image"
 	case "spot_price":
 		return "bolt"
+	case "chihiros":
+		return "sun"
 	default:
 		return "thermometer"
 	}

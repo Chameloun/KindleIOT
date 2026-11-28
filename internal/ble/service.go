@@ -100,6 +100,16 @@ type Service struct {
 	lastError string
 	cancel    context.CancelFunc
 	doneCh    chan struct{}
+	gattCh    chan gattWriteReq
+	chihiros  chihirosRuntime
+}
+
+type gattWriteReq struct {
+	mac       string
+	addrType  byte
+	charUUIDs []string
+	frames    [][]byte
+	respCh    chan error
 }
 
 // NewService creates a BLE proximity scanner service.
@@ -109,6 +119,7 @@ func NewService(cfg config.BluetoothConfig, isKindle bool, cb Callbacks) *Servic
 		isKindle: isKindle,
 		cb:       cb,
 		nearby:   make(map[string]*nearbyEntry),
+		gattCh:   make(chan gattWriteReq, 4),
 	}
 	s.devices = compileDevices(s.cfg.Devices)
 	return s
@@ -451,6 +462,58 @@ func (s *Service) Status() Status {
 	return st
 }
 
+// WriteGATTBatch queues a short BLE GATT write transaction on the active hardware transport.
+func (s *Service) WriteGATTBatch(ctx context.Context, mac string, addrType string, charUUIDs []string, frames [][]byte) error {
+	normMAC, err := config.NormalizeBLEMAC(mac)
+	if err != nil {
+		return err
+	}
+	at := byte(0x01) // default Random-Static (e.g. DYCOM)
+	switch strings.ToLower(strings.TrimSpace(addrType)) {
+	case "public":
+		at = 0x00
+	case "random":
+		at = 0x01
+	default:
+		s.mu.RLock()
+		if e, ok := s.nearby[normMAC]; ok && strings.EqualFold(e.addrKind, "Public") {
+			at = 0x00
+		}
+		s.mu.RUnlock()
+	}
+
+	s.mu.RLock()
+	running := s.running
+	s.mu.RUnlock()
+	if !running {
+		return errors.New("BLE transport is not running (enable Bluetooth scanner first)")
+	}
+
+	req := gattWriteReq{
+		mac:       normMAC,
+		addrType:  at,
+		charUUIDs: charUUIDs,
+		frames:    frames,
+		respCh:    make(chan error, 1),
+	}
+	select {
+	case s.gattCh <- req:
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-time.After(3 * time.Second):
+		return errors.New("BLE GATT queue busy")
+	}
+
+	select {
+	case err := <-req.respCh:
+		return err
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-time.After(18 * time.Second):
+		return errors.New("BLE GATT write timed out")
+	}
+}
+
 func (s *Service) runLoop(ctx context.Context, doneCh chan struct{}) {
 	defer close(doneCh)
 
@@ -503,6 +566,14 @@ func (s *Service) runLoop(ctx context.Context, doneCh chan struct{}) {
 				goto shutdownTransport
 			case now := <-awayTicker.C:
 				s.EvaluateAway(now)
+			case req := <-s.gattCh:
+				if gt, ok := tr.(gattTransport); ok {
+					req.respCh <- gt.WriteGATTBatch(req.mac, req.addrType, req.charUUIDs, req.frames)
+				} else {
+					req.respCh <- errors.New("active BLE transport does not support GATT writes")
+				}
+				lastEventAt = time.Now()
+				continue
 			default:
 			}
 

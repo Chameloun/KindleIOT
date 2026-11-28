@@ -17,6 +17,7 @@ type Config struct {
 	MQTT         MQTTConfig         `yaml:"mqtt" json:"mqtt"`
 	HomeKit      HomeKitConfig      `yaml:"homekit" json:"homekit"`
 	Bluetooth    BluetoothConfig    `yaml:"bluetooth,omitempty" json:"bluetooth,omitempty"`
+	Chihiros     ChihirosConfig     `yaml:"chihiros,omitempty" json:"chihiros,omitempty"`
 	BatteryGuard BatteryGuardConfig `yaml:"battery_guard,omitempty" json:"battery_guard,omitempty"`
 	SpotPrice    SpotPriceConfig    `yaml:"spot_price,omitempty" json:"spot_price,omitempty"`
 	Weather      WeatherConfig      `yaml:"weather" json:"weather"`
@@ -126,6 +127,20 @@ type BLEDeviceConfig struct {
 	IRK     string `yaml:"irk,omitempty" json:"irk,omitempty"`
 	MAC     string `yaml:"mac,omitempty" json:"mac,omitempty"`
 	Enabled bool   `yaml:"enabled" json:"enabled"`
+}
+
+// ChihirosConfig configures direct BLE control of a Chihiros / DYLED aquarium LED controller.
+type ChihirosConfig struct {
+	Enabled     bool   `yaml:"enabled" json:"enabled"`
+	Name        string `yaml:"name,omitempty" json:"name,omitempty"`
+	MAC         string `yaml:"mac,omitempty" json:"mac,omitempty"`
+	AddrType    string `yaml:"addr_type,omitempty" json:"addr_type,omitempty"` // random (default), public, auto
+	Channels    int    `yaml:"channels,omitempty" json:"channels,omitempty"`   // 1 (Commander 1), 3 (RGB), 4 (WRGB)
+	Sunrise     string `yaml:"sunrise,omitempty" json:"sunrise,omitempty"`     // HH:MM, default 09:00
+	Sunset      string `yaml:"sunset,omitempty" json:"sunset,omitempty"`       // HH:MM, default 19:00
+	RampMinutes int    `yaml:"ramp_minutes,omitempty" json:"ramp_minutes,omitempty"`
+	AutoLevels  []int  `yaml:"auto_levels,omitempty" json:"auto_levels,omitempty"` // 0..100 per channel
+	Weekdays    int    `yaml:"weekdays,omitempty" json:"weekdays,omitempty"`       // bitmask, default 127
 }
 
 // CalendarConfig configures iCal (.ics) calendar feed polling.
@@ -937,14 +952,18 @@ func (c *Config) NormalizeAndValidate() error {
 		r.CooldownSec = clampInt(r.CooldownSec, 1, 86400)
 		r.ActionType = strings.ToLower(strings.TrimSpace(r.ActionType))
 		switch r.ActionType {
-		case "widget", "mqtt", "webhook", "page", "notify", "brightness", "standby":
+		case "widget", "mqtt", "webhook", "page", "notify", "brightness", "standby", "chihiros":
 		default:
 			r.ActionType = "widget"
 		}
 		if strings.TrimSpace(r.State) == "" {
 			r.State = "ON"
 		}
-		r.Brightness = clampInt(r.Brightness, 0, 24)
+		if r.ActionType == "chihiros" {
+			r.Brightness = clampInt(r.Brightness, 0, 100)
+		} else {
+			r.Brightness = clampInt(r.Brightness, 0, 24)
+		}
 		r.Formula = strings.TrimSpace(r.Formula)
 		if err := expr.Validate(r.Formula); err != nil {
 			return fmt.Errorf("rule %q has invalid formula %q: %w", r.ID, r.Formula, err)
@@ -1114,7 +1133,7 @@ func normalizeWidget(w *WidgetConfig, prefix string, idx int, maxCols, maxRows i
 		if w.Max == 0 && w.Min == 0 {
 			w.Max = 100
 		}
-	case "sensor", "chart", "weather", "calendar", "spot_price":
+	case "sensor", "chart", "weather", "calendar", "spot_price", "chihiros":
 		// No extra defaults required.
 	case "checklist":
 		for ci := range w.ChecklistItems {

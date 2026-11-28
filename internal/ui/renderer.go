@@ -17,6 +17,7 @@ import (
 	"golang.org/x/image/font/opentype"
 	"golang.org/x/image/math/fixed"
 
+	"kindleiot/internal/ble"
 	"kindleiot/internal/calendar"
 	"kindleiot/internal/checklist"
 	"kindleiot/internal/config"
@@ -73,6 +74,7 @@ const (
 	ActionChecklistClearDone
 	ActionOpenSpotDetail
 	ActionImageRefresh
+	ActionChihiros
 )
 
 // HitAction describes an action bound to a screen rectangle.
@@ -122,6 +124,7 @@ type Renderer struct {
 	calSvc             *calendar.Service
 	spotSvc            *spot.Service
 	imgSvc             *imgfetch.Service
+	bleSvc             *ble.Service
 	checkStore         *checklist.Store
 	httpClient         *http.Client
 	ctrl               Controller
@@ -258,6 +261,13 @@ func (r *Renderer) SetChecklistStore(cs *checklist.Store) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.checkStore = cs
+}
+
+// SetBLEService attaches the BLE service (for Chihiros aquarium LED control) to the renderer.
+func (r *Renderer) SetBLEService(bs *ble.Service) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.bleSvc = bs
 }
 
 // SetActivePageBySelector switches the active dashboard page by ID, title (case-insensitive),
@@ -897,6 +907,8 @@ func (r *Renderer) drawWidgetCard(rect image.Rectangle, wd config.WidgetConfig, 
 		r.drawSpotPriceCard(rect, wd, now)
 	case "image":
 		r.drawImageCard(rect, wd, now)
+	case "chihiros":
+		r.drawChihirosCard(rect, wd)
 	}
 }
 
@@ -1842,6 +1854,22 @@ func (r *Renderer) dispatchActionLocked(matched HitAction, now time.Time) bool {
 		r.mu.Unlock()
 		if is != nil {
 			is.TriggerFetch(wID)
+		}
+		return true
+
+	case ActionChihiros:
+		bs := r.bleSvc
+		act := matched.Payload
+		lvl := matched.IntVal
+		r.noticeText = "Chihiros: odesílám..."
+		r.noticeUntil = time.Now().Add(4 * time.Second)
+		r.mu.Unlock()
+		if bs != nil {
+			go func() {
+				ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+				defer cancel()
+				_ = bs.ExecuteChihirosAction(ctx, act, lvl)
+			}()
 		}
 		return true
 
@@ -4056,5 +4084,112 @@ func (r *Renderer) drawImageCard(rect image.Rectangle, wd config.WidgetConfig, n
 			}
 			r.canvas.SetGray(imgR.Min.X+x, imgR.Min.Y+y, color.Gray{Y: v})
 		}
+	}
+}
+
+func (r *Renderer) drawChihirosCard(rect image.Rectangle, wd config.WidgetConfig) {
+	face := drawCardFrame(r.canvas, rect, 10, false)
+	icon := resolveWidgetIcon(wd)
+	drawIconBadge(r.canvas, face.Min.X+26, face.Min.Y+26, 15, icon, false)
+
+	title := strings.TrimSpace(wd.Label)
+	var st ble.ChihirosStatus
+	if r.bleSvc != nil {
+		st = r.bleSvc.ChihirosStatus()
+	}
+	if title == "" {
+		title = st.Name
+		if title == "" {
+			title = "Chihiros LED"
+		}
+	}
+	if wd.PinProtected {
+		title = "[PIN] " + title
+	}
+	drawText(r.canvas, r.fonts.bold16, face.Min.X+48, face.Min.Y+32, colBlack,
+		truncateText(r.fonts.bold16, title, maxInt(20, face.Dx()-58)))
+
+	if r.bleSvc == nil || !st.Enabled {
+		drawCenteredText(r.canvas, r.fonts.small,
+			image.Rect(face.Min.X+10, face.Min.Y+44, face.Max.X-10, face.Max.Y-12),
+			colDark, "Chihiros není zapnuté")
+		return
+	}
+
+	curLvl := 0
+	if len(st.ManualLevels) > 0 {
+		curLvl = st.ManualLevels[0]
+	}
+	autoLvl := 80
+	if len(st.AutoLevels) > 0 {
+		autoLvl = st.AutoLevels[0]
+	}
+
+	statusLine := fmt.Sprintf("Auto %s-%s (%d%%)", st.Sunrise, st.Sunset, autoLvl)
+	switch {
+	case st.Busy:
+		statusLine = "Odesilam BLE..."
+	case st.LastError != "":
+		statusLine = "Chyba: " + st.LastError
+	case st.Mode == "manual" && curLvl == 0:
+		statusLine = "MANUÁLNĚ: Vypnuto (0%)"
+	case st.Mode == "manual":
+		statusLine = fmt.Sprintf("MANUÁLNĚ: %d%%", curLvl)
+	case st.Mode == "auto":
+		statusLine = fmt.Sprintf("AUTO: %s-%s (%d%%)", st.Sunrise, st.Sunset, autoLvl)
+	}
+	if st.LastSyncAt != "" && !st.Busy && st.LastError == "" {
+		statusLine += " · " + st.LastSyncAt
+	}
+
+	statusR := image.Rect(face.Min.X+12, face.Min.Y+44, face.Max.X-12, face.Max.Y-48)
+	drawCenteredText(r.canvas, r.fonts.bold16, statusR, colBlack,
+		truncateText(r.fonts.bold16, statusLine, maxInt(40, statusR.Dx())))
+
+	type chBtn struct {
+		label  string
+		act    string
+		lvl    int
+		active bool
+	}
+	btns := []chBtn{
+		{"Vyp", "off", 0, st.Mode == "manual" && curLvl == 0},
+		{"30%", "manual", 30, st.Mode == "manual" && curLvl == 30},
+		{"60%", "manual", 60, st.Mode == "manual" && curLvl == 60},
+		{"100%", "manual", 100, st.Mode == "manual" && curLvl == 100},
+		{"Auto", "schedule", 0, st.Mode == "auto"},
+	}
+
+	btnY0 := face.Max.Y - 40
+	btnY1 := face.Max.Y - 10
+	gap := 5
+	innerW := face.Dx() - 20
+	bw := (innerW - gap*(len(btns)-1)) / len(btns)
+	if bw < 28 {
+		bw = 28
+	}
+	x := face.Min.X + 10
+	for i, b := range btns {
+		bx1 := x + bw
+		if i == len(btns)-1 {
+			bx1 = face.Max.X - 10
+		}
+		br := image.Rect(x, btnY0, bx1, btnY1)
+		if b.active {
+			fillRoundedRect(r.canvas, br, 6, colBlack)
+			drawCenteredText(r.canvas, r.fonts.bold16, br, colWhite, b.label)
+		} else {
+			fillRoundedRect(r.canvas, br, 6, colBgCanvas)
+			drawRoundedRect(r.canvas, br, 6, 1, colBlack)
+			drawCenteredText(r.canvas, r.fonts.bold16, br, colBlack, b.label)
+		}
+		r.hits = append(r.hits, HitAction{
+			Rect:    br,
+			Type:    ActionChihiros,
+			Widget:  wd,
+			Payload: b.act,
+			IntVal:  b.lvl,
+		})
+		x = bx1 + gap
 	}
 }

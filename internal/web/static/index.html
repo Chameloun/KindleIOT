@@ -57,6 +57,42 @@
     .tab-pane { display: none; padding: 16px 20px; max-width: 1440px; margin: 0 auto; }
     .tab-pane.active { display: block; }
 
+    .settings-subnav {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      margin-bottom: 16px;
+      padding: 8px 10px;
+      background: #fff;
+      border: 1px solid var(--border);
+      border-radius: 10px;
+    }
+    .settings-subbtn {
+      background: #f2f4f7;
+      color: var(--ink);
+      border: 1px solid #d0d5dd;
+      border-radius: 999px;
+      padding: 6px 14px;
+      font-size: 13px;
+      font-weight: 600;
+      cursor: pointer;
+    }
+    .settings-subbtn.active {
+      background: #111;
+      color: #fff;
+      border-color: #111;
+    }
+    .settings-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(420px, 1fr));
+      gap: 18px;
+      align-items: start;
+    }
+    .settings-grid .panel.full { grid-column: 1 / -1; }
+    @media (max-width: 520px) {
+      .settings-grid { grid-template-columns: 1fr; }
+    }
+
     .designer {
       display: grid;
       grid-template-columns: 250px minmax(360px, 460px) 1fr;
@@ -332,6 +368,10 @@
               <div><strong data-i18n="pal.spot_price.t">⚡ Spot Prices (OTE)</strong><span data-i18n="pal.spot_price.s">Czech CZK/kWh + 24h bar chart</span></div>
               <span>+</span>
             </div>
+            <div class="palette-item" draggable="true" ondragstart="onPaletteDragStart(event, 'chihiros')" onclick="addWidgetFromPalette('chihiros')">
+              <div><strong data-i18n="pal.chihiros.t">🐠 Chihiros Aquarium LED</strong><span data-i18n="pal.chihiros.s">Manual brightness &amp; Auto schedule (BLE)</span></div>
+              <span>+</span>
+            </div>
             <div class="palette-item" draggable="true" ondragstart="onPaletteDragStart(event, 'image')" onclick="addWidgetFromPalette('image')">
               <div><strong data-i18n="pal.image.t">🖼️ Image / Radar / Cam</strong><span data-i18n="pal.image.s">HTTP snapshot or ČHMÚ weather radar</span></div>
               <span>+</span>
@@ -438,8 +478,16 @@
 
   <!-- TAB 2: MQTT & DEVICE SETTINGS -->
   <section id="tab-settings" class="tab-pane">
-    <div style="display:grid; grid-template-columns: repeat(auto-fit, minmax(340px, 1fr)); gap:18px; align-items:start;">
-      <div class="panel">
+    <div class="settings-subnav" id="settingsSubnav">
+      <button type="button" class="settings-subbtn active" data-sec="conn" onclick="setSettingsSection('conn')">🔌 Připojení &amp; Integrace</button>
+      <button type="button" class="settings-subbtn" data-sec="device" onclick="setSettingsSection('device')">🖥️ Kindle &amp; Baterie</button>
+      <button type="button" class="settings-subbtn" data-sec="ble" onclick="setSettingsSection('ble')">📡 Bluetooth &amp; Akvárium</button>
+      <button type="button" class="settings-subbtn" data-sec="rules" onclick="setSettingsSection('rules')">⚡ Plány &amp; Pravidla</button>
+      <button type="button" class="settings-subbtn" data-sec="system" onclick="setSettingsSection('system')">🛠️ Systém &amp; Záloha</button>
+      <button type="button" class="settings-subbtn" data-sec="all" onclick="setSettingsSection('all')">Vše</button>
+    </div>
+    <div class="settings-grid" id="settingsGrid">
+      <div class="panel" data-settings-group="conn">
         <h2 data-i18n="set.mqttTitle">Primary MQTT Instance</h2>
         <div class="form-grid">
           <label class="field">
@@ -486,7 +534,7 @@
         </div>
       </div>
 
-      <div class="panel">
+      <div class="panel" data-settings-group="conn">
         <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:12px;">
           <h2 style="margin:0;" data-i18n="set.extraTitle">Additional MQTT Brokers</h2>
           <button class="secondary sm" onclick="addExtraBroker()" data-i18n="set.extraAdd">+ Add MQTT broker</button>
@@ -496,7 +544,7 @@
         </div>
       </div>
 
-      <div class="panel">
+      <div class="panel" data-settings-group="conn">
         <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:10px;">
           <h2 style="margin:0;" data-i18n="set.hkTitle">Apple Home (HomeKit Bridge)</h2>
           <span id="hkStatusPill" class="pill" data-i18n="hdr.loading">Loading…</span>
@@ -524,7 +572,7 @@
         </div>
       </div>
 
-      <div class="panel">
+      <div class="panel" data-settings-group="device">
         <h2 data-i18n="set.devTitle">Kindle Display, Backlight &amp; Standby</h2>
         <div class="form-grid">
           <label class="field">
@@ -686,14 +734,14 @@
         </div>
       </div>
 
-      <div class="panel">
+      <div class="panel" data-settings-group="rules">
         <h2 data-i18n="set.schedTitle">⏰ Daily Schedules &amp; Automations</h2>
         <p class="hint" style="margin-top:0;" data-i18n="set.schedDesc">Automatically turn widgets ON/OFF at specific times &amp; weekdays (evaluated locally on Kindle).</p>
         <div id="schedulesList" style="display:flex; flex-direction:column; gap:8px; margin-bottom:10px;"></div>
         <button class="secondary sm" onclick="addSchedule()" data-i18n="set.schedAdd">+ Add daily schedule</button>
       </div>
 
-      <div class="panel full">
+      <div class="panel full" data-settings-group="ble">
         <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; margin-bottom:6px;">
           <h2 style="margin:0;" data-i18n="set.bleTitle">📶 Bluetooth Proximity (Apple Watch / BLE)</h2>
           <span id="bleStatusPill" class="pill" data-i18n="set.bleStOff">BLE: Disabled</span>
@@ -739,8 +787,86 @@
         </div>
       </div>
 
+      <!-- CHIHIROS AQUARIUM LED -->
+      <div class="panel full" data-settings-group="ble">
+        <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; margin-bottom:6px;">
+          <h2 style="margin:0;">🐠 Akvárium — Chihiros / DYLED Commander (BLE)</h2>
+          <span id="chStatusPill" class="pill">Vypnuto</span>
+        </div>
+        <p class="hint" style="margin-top:0;">Přímé ovládání přes Bluetooth z Kindlu (vyžaduje zapnutý BLE skener výše). Při změně MAC nebo rozvrhu klikni na <strong>Uložit nastavení</strong>.</p>
+        <div class="form-grid">
+          <div class="full">
+            <label class="check-row"><input type="checkbox" id="ch_enabled" onchange="syncSettingsFromUI()" /> <span>Povolit ovládání Chihiros LED</span></label>
+          </div>
+          <label class="field">
+            <span>Název</span>
+            <input type="text" id="ch_name" placeholder="Akvárium" oninput="syncSettingsFromUI()" />
+          </label>
+          <label class="field">
+            <span>BLE MAC adresa (např. D5:70:6F:FC:C1:74)</span>
+            <input type="text" id="ch_mac" placeholder="D5:70:6F:FC:C1:74" oninput="syncSettingsFromUI()" />
+          </label>
+          <label class="field">
+            <span>Typ BLE adresy</span>
+            <select id="ch_addr_type" onchange="syncSettingsFromUI()">
+              <option value="random">Random-St (výchozí pro DYCOM)</option>
+              <option value="public">Public</option>
+              <option value="auto">Auto (dle skeneru)</option>
+            </select>
+          </label>
+          <label class="field">
+            <span>Počet kanálů</span>
+            <select id="ch_channels" onchange="syncSettingsFromUI()">
+              <option value="1">1 kanál (Commander 1 / bílá)</option>
+              <option value="3">3 kanály (RGB)</option>
+              <option value="4">4 kanály (WRGB)</option>
+            </select>
+          </label>
+
+          <div class="full" style="border-top:1px solid #e4e7ec; padding-top:10px; margin-top:4px;">
+            <strong style="font-size:12px;">Manuální ovládání (okamžitý jas)</strong>
+            <div style="display:flex; flex-wrap:wrap; align-items:center; gap:8px; margin-top:6px;">
+              <input type="range" id="ch_manual_slider" min="0" max="100" value="60" oninput="document.getElementById('ch_manual_val').textContent=this.value+'%'" style="flex:1; min-width:140px;" />
+              <strong id="ch_manual_val" style="min-width:42px; text-align:right;">60%</strong>
+              <button class="secondary sm" onclick="chihirosControl('manual', parseInt(document.getElementById('ch_manual_slider').value, 10))">Nastavit jas</button>
+              <button class="secondary sm" onclick="chihirosControl('off', 0)">Vypnout (0%)</button>
+              <button class="secondary sm" onclick="chihirosControl('manual', 30)">30%</button>
+              <button class="secondary sm" onclick="chihirosControl('manual', 60)">60%</button>
+              <button class="secondary sm" onclick="chihirosControl('manual', 100)">100%</button>
+            </div>
+          </div>
+
+          <div class="full" style="border-top:1px solid #e4e7ec; padding-top:10px; margin-top:4px;">
+            <strong style="font-size:12px;">Automatický režim (denní rozvrh + synchronizace hodin)</strong>
+          </div>
+          <label class="field">
+            <span>Východ (HH:MM)</span>
+            <input type="text" id="ch_sunrise" placeholder="09:00" oninput="syncSettingsFromUI()" />
+          </label>
+          <label class="field">
+            <span>Západ (HH:MM)</span>
+            <input type="text" id="ch_sunset" placeholder="19:00" oninput="syncSettingsFromUI()" />
+          </label>
+          <label class="field">
+            <span>Náběh / stmívání (min)</span>
+            <input type="number" id="ch_ramp" min="0" max="180" oninput="syncSettingsFromUI()" />
+          </label>
+          <label class="field">
+            <span>Cílový jas v Auto režimu (%)</span>
+            <input type="number" id="ch_auto_level" min="1" max="100" oninput="syncSettingsFromUI()" />
+          </label>
+          <div class="full" style="display:flex; flex-wrap:wrap; gap:8px;">
+            <button class="primary sm" onclick="chihirosControl('schedule')">Nahrát rozvrh &amp; zapnout Auto</button>
+            <button class="secondary sm" onclick="chihirosControl('auto')">Jen přepnout na Auto</button>
+          </div>
+          <div class="full">
+            <div id="chControlMsg" class="hint"></div>
+          </div>
+        </div>
+      </div>
+
       <!-- BATTERY GUARD -->
-      <div class="panel">
+      <div class="panel" data-settings-group="device">
         <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; margin-bottom:6px;">
           <h2 style="margin:0;" data-i18n="set.bgTitle">🔋 Battery Guard (24/7 Wall-Mount Protection)</h2>
           <span id="bgStatusPill" class="pill" data-i18n="set.bgStOff">Guard: Disabled</span>
@@ -786,7 +912,7 @@
       </div>
 
       <!-- CZECH OTE SPOT PRICES -->
-      <div class="panel">
+      <div class="panel" data-settings-group="conn">
         <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; margin-bottom:6px;">
           <h2 style="margin:0;" data-i18n="set.spotTitle">⚡ Czech OTE Electricity Spot Prices</h2>
           <span id="spotStatusPill" class="pill" data-i18n="set.spotStOff">Spot: Disabled</span>
@@ -815,7 +941,7 @@
       </div>
 
       <!-- LOCAL AUTOMATION RULES (WHEN -> THEN) -->
-      <div class="panel full">
+      <div class="panel full" data-settings-group="rules">
         <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; margin-bottom:6px;">
           <h2 style="margin:0;" data-i18n="set.rulesTitle">🧠 Local "When → Then" Automation Rules</h2>
           <button type="button" class="secondary sm" onclick="addRule()" data-i18n="set.rulesAdd">+ Add automation rule</button>
@@ -829,7 +955,7 @@
       </div>
 
       <!-- WEB OTA, CONFIG BACKUP & APPLE SHORTCUTS API -->
-      <div class="panel full">
+      <div class="panel full" data-settings-group="system">
         <h2 data-i18n="set.otaTitle">🔄 Firmware OTA, Config Backup &amp; Apple Shortcuts API</h2>
         <div class="form-grid">
           <div style="background:#f8f9fa; border:1px solid #d0d5dd; border-radius:8px; padding:10px;">
@@ -963,9 +1089,22 @@
       document.querySelectorAll('.tab-pane').forEach(p => p.classList.remove('active'));
       btn.classList.add('active');
       document.getElementById('tab-' + id).classList.add('active');
+      if (id === 'settings') setSettingsSection(localStorage.getItem('kiot_settings_sec') || 'conn');
       if (id === 'yaml') loadYAML();
       if (id === 'preview') refreshScreen();
     }
+
+    function setSettingsSection(sec) {
+      if (!sec) sec = 'conn';
+      try { localStorage.setItem('kiot_settings_sec', sec); } catch (_) {}
+      document.querySelectorAll('#settingsSubnav .settings-subbtn').forEach(b => {
+        b.classList.toggle('active', b.getAttribute('data-sec') === sec);
+      });
+      document.querySelectorAll('#settingsGrid [data-settings-group]').forEach(el => {
+        el.style.display = (sec === 'all' || el.getAttribute('data-settings-group') === sec) ? '' : 'none';
+      });
+    }
+    setSettingsSection(localStorage.getItem('kiot_settings_sec') || 'conn');
 
     async function loadConfigJSON() {
       const res = await fetch('/api/config/json');
@@ -1110,6 +1249,20 @@
       document.getElementById('spot_vat').value = (sp.vat_percent === undefined || sp.vat_percent === null) ? 21 : sp.vat_percent;
       document.getElementById('spot_dist').value = sp.distribution_fee ?? 0;
 
+      const ch = cfg.chihiros = cfg.chihiros || {
+        enabled: false, name: 'Akvárium', mac: '', addr_type: 'random', channels: 1,
+        sunrise: '09:00', sunset: '19:00', ramp_minutes: 30, auto_levels: [80], weekdays: 127
+      };
+      document.getElementById('ch_enabled').checked = !!ch.enabled;
+      document.getElementById('ch_name').value = ch.name || 'Akvárium';
+      document.getElementById('ch_mac').value = ch.mac || '';
+      document.getElementById('ch_addr_type').value = ch.addr_type || 'random';
+      document.getElementById('ch_channels').value = String(ch.channels || 1);
+      document.getElementById('ch_sunrise').value = ch.sunrise || '09:00';
+      document.getElementById('ch_sunset').value = ch.sunset || '19:00';
+      document.getElementById('ch_ramp').value = ch.ramp_minutes ?? 30;
+      document.getElementById('ch_auto_level').value = (ch.auto_levels && ch.auto_levels.length) ? ch.auto_levels[0] : 80;
+
       renderSchedulesList();
       renderRulesList();
       renderShortcutsRef();
@@ -1212,6 +1365,20 @@
       cfg.spot_price.vat_percent = (vatRaw === '' || Number.isNaN(parseFloat(vatRaw))) ? 21 : parseFloat(vatRaw);
       const distRaw = parseFloat(document.getElementById('spot_dist').value);
       cfg.spot_price.distribution_fee = Number.isNaN(distRaw) ? 0 : distRaw;
+
+      cfg.chihiros = cfg.chihiros || {};
+      cfg.chihiros.enabled = document.getElementById('ch_enabled').checked;
+      cfg.chihiros.name = document.getElementById('ch_name').value.trim() || 'Akvárium';
+      cfg.chihiros.mac = document.getElementById('ch_mac').value.trim().toUpperCase();
+      cfg.chihiros.addr_type = document.getElementById('ch_addr_type').value || 'random';
+      cfg.chihiros.channels = parseInt(document.getElementById('ch_channels').value, 10) || 1;
+      cfg.chihiros.sunrise = document.getElementById('ch_sunrise').value.trim() || '09:00';
+      cfg.chihiros.sunset = document.getElementById('ch_sunset').value.trim() || '19:00';
+      const rampRaw = parseInt(document.getElementById('ch_ramp').value, 10);
+      cfg.chihiros.ramp_minutes = Number.isNaN(rampRaw) ? 30 : rampRaw;
+      const autoLvl = parseInt(document.getElementById('ch_auto_level').value, 10);
+      cfg.chihiros.auto_levels = [Number.isNaN(autoLvl) ? 80 : Math.max(1, Math.min(100, autoLvl))];
+      cfg.chihiros.weekdays = 127;
 
       document.getElementById('canvasTitle').textContent = cfg.device.title;
       markDirty(true);
@@ -1579,6 +1746,90 @@
       });
     }
 
+    function renderChihirosStatus(ch) {
+      const pill = document.getElementById('chStatusPill');
+      if (!pill) return;
+      if (!ch || !ch.enabled) {
+        pill.textContent = 'Vypnuto';
+        pill.className = 'pill';
+        return;
+      }
+      if (ch.busy) {
+        pill.textContent = 'Odesílám BLE...';
+        pill.className = 'pill dirty';
+        return;
+      }
+      if (ch.last_error) {
+        pill.textContent = 'Chyba: ' + ch.last_error;
+        pill.className = 'pill err';
+        return;
+      }
+      if (ch.mode === 'manual') {
+        const lvl = (ch.manual_levels && ch.manual_levels.length) ? ch.manual_levels[0] : 0;
+        pill.textContent = lvl === 0 ? 'Manuálně: Vypnuto (0%)' : `Manuálně: ${lvl}%`;
+        pill.className = 'pill ok';
+      } else if (ch.mode === 'auto') {
+        pill.textContent = `Auto: ${ch.sunrise || '09:00'}–${ch.sunset || '19:00'}`;
+        pill.className = 'pill ok';
+      } else {
+        pill.textContent = 'Připraveno';
+        pill.className = 'pill';
+      }
+    }
+
+    async function chihirosControl(action, level) {
+      const msgEl = document.getElementById('chControlMsg');
+      if (msgEl) msgEl.textContent = 'Odesílám příkaz přes BLE...';
+      try {
+        const body = { action };
+        if (action === 'manual' || action === 'off') {
+          const lvl = (action === 'off') ? 0 : (Number.isFinite(level) ? level : 60);
+          body.levels = [lvl];
+          const sl = document.getElementById('ch_manual_slider');
+          const sv = document.getElementById('ch_manual_val');
+          if (sl) sl.value = String(lvl);
+          if (sv) sv.textContent = lvl + '%';
+        }
+        if (action === 'schedule') {
+          body.sunrise = document.getElementById('ch_sunrise').value.trim() || '09:00';
+          body.sunset = document.getElementById('ch_sunset').value.trim() || '19:00';
+          const rm = parseInt(document.getElementById('ch_ramp').value, 10);
+          body.ramp_minutes = Number.isNaN(rm) ? 30 : rm;
+          const al = parseInt(document.getElementById('ch_auto_level').value, 10);
+          body.auto_levels = [Number.isNaN(al) ? 80 : Math.max(1, Math.min(100, al))];
+          body.weekdays = 127;
+        }
+        const res = await fetch('/api/chihiros/control', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(body)
+        });
+        const txt = await res.text();
+        if (!res.ok) {
+          if (msgEl) msgEl.textContent = 'Chyba: ' + txt;
+          return;
+        }
+        const st = JSON.parse(txt);
+        renderChihirosStatus(st);
+        if (msgEl) msgEl.textContent = 'OK (' + (st.last_sync_at || 'odesláno') + ')';
+      } catch (e) {
+        if (msgEl) msgEl.textContent = 'Chyba: ' + e.message;
+      }
+    }
+
+    function useChihirosMAC(mac, addrKind) {
+      document.getElementById('ch_enabled').checked = true;
+      document.getElementById('ch_mac').value = mac;
+      if (addrKind && addrKind.toLowerCase().includes('public')) {
+        document.getElementById('ch_addr_type').value = 'public';
+      } else {
+        document.getElementById('ch_addr_type').value = 'random';
+      }
+      syncSettingsFromUI();
+      const msgEl = document.getElementById('chControlMsg');
+      if (msgEl) msgEl.textContent = `Vyplněna MAC ${mac} — nezapomeň kliknout na Uložit nastavení.`;
+    }
+
     function renderBLEStatus(ble) {
       const pill = document.getElementById('bleStatusPill');
       const box = document.getElementById('bleNearbyList');
@@ -1630,12 +1881,16 @@
               if (n.name) infoParts.push(`<strong>${escapeHtml(n.name)}</strong>`);
               if (n.apple_types && n.apple_types.length) infoParts.push(`<span class="hint">Apple [${escapeHtml(n.apple_types.join(', '))}]</span>`);
               const canTrack = n.addr_kind !== 'Random-RPA' && !n.matched_name;
+              const isChihiros = !!(n.name && /^(DY|CHIHIROS)/i.test(n.name));
               return `
                 <tr>
                   <td><code>${escapeHtml(n.mac)}</code> <span class="hint">(${escapeHtml(n.addr_kind)})</span></td>
                   <td><strong>${n.rssi} dBm</strong> <span class="hint">(${n.seen_ago_sec}s)</span></td>
                   <td>${infoParts.join(' ') || '<span class="hint">—</span>'}</td>
-                  <td>${canTrack ? `<button class="secondary sm" onclick="trackBLEMAC('${escapeAttr(n.mac)}')">${escapeHtml(t('set.bleTrackMacBtn'))}</button>` : ''}</td>
+                  <td style="display:flex; gap:6px; flex-wrap:wrap;">
+                    ${canTrack ? `<button class="secondary sm" onclick="trackBLEMAC('${escapeAttr(n.mac)}')">${escapeHtml(t('set.bleTrackMacBtn'))}</button>` : ''}
+                    ${isChihiros ? `<button class="primary sm" onclick="useChihirosMAC('${escapeAttr(n.mac)}', '${escapeAttr(n.addr_kind || '')}')">🐠 Chihiros</button>` : ''}
+                  </td>
                 </tr>
               `;
             }).join('')}
@@ -1720,6 +1975,9 @@
       }
       if (type === 'spot_price') {
         return { ...base, type: 'spot_price', label: t('def.spot'), icon: 'bolt', span: 2, row_span: 2 };
+      }
+      if (type === 'chihiros') {
+        return { ...base, type: 'chihiros', label: 'Akvárium', icon: 'sun', span: 2, row_span: 1 };
       }
       if (type === 'image') {
         return {
@@ -2465,7 +2723,7 @@
         switch: t('canvas.t.switch'), button: t('canvas.t.button'), stepper: t('canvas.t.stepper'),
         sensor: t('canvas.t.sensor'), gauge: t('canvas.t.gauge'), chart: t('canvas.t.chart'), select: t('canvas.t.select'),
         weather: t('canvas.t.weather'), timer: t('canvas.t.timer'), calendar: t('canvas.t.calendar'),
-        checklist: t('canvas.t.checklist'), spot_price: t('canvas.t.spot_price'), image: t('canvas.t.image')
+        checklist: t('canvas.t.checklist'), spot_price: t('canvas.t.spot_price'), image: t('canvas.t.image'), chihiros: t('canvas.t.chihiros')
       };
 
       (page.widgets || []).forEach((w, idx) => {
@@ -2492,6 +2750,7 @@
         if (w.type === 'calendar') mock = t('canvas.mock.calendar');
         if (w.type === 'checklist') mock = t('canvas.mock.checklist');
         if (w.type === 'spot_price') mock = t('canvas.mock.spot');
+        if (w.type === 'chihiros') mock = 'Vyp | 30% | 60% | 100% | Auto';
         if (w.type === 'image') mock = t('canvas.mock.image');
         if (w.type === 'select') mock = (w.options || []).map(o => o.label).join(' | ');
 
@@ -2499,6 +2758,7 @@
         if (w.type === 'weather') subTopic = t('canvas.wxSub');
         if (w.type === 'calendar') subTopic = (cfg.calendar?.urls?.length ? t('canvas.calFeeds', { n: cfg.calendar.urls.length }) : t('canvas.calUnset'));
         if (w.type === 'spot_price') subTopic = 'spotovaelektrina.cz';
+        if (w.type === 'chihiros') subTopic = (cfg.chihiros && cfg.chihiros.mac) ? cfg.chihiros.mac : 'BLE Chihiros';
         if (w.type === 'checklist') subTopic = `${(w.checklist_items || []).length} items`;
         if (w.type === 'image') subTopic = w.image_url || t('canvas.noTopic');
         if (w.type === 'timer' && w.target_widget_id) subTopic = t('canvas.timerTarget', { id: w.target_widget_id, state: w.target_state || 'OFF' });
@@ -3806,6 +4066,7 @@
         }
       }
       renderBLEStatus(data.ble);
+      renderChihirosStatus(data.chihiros);
       renderExtraStatusUI(data);
       const pill = document.getElementById('mqttStatus');
       const totalN = data.mqtt_total_n || 1;
@@ -3873,7 +4134,7 @@
       const switches = collectAllSwitches();
       const pages = cfg.pages || [];
       const triggers = ['ble_near', 'ble_away', 'topic_eq', 'topic_gt', 'topic_lt', 'time'];
-      const actions = ['widget', 'mqtt', 'webhook', 'page', 'notify', 'brightness', 'standby'];
+      const actions = ['widget', 'mqtt', 'webhook', 'page', 'notify', 'brightness', 'standby', 'chihiros'];
 
       box.innerHTML = cfg.rules.map((r, i) => {
         const trigOpts = triggers.map(tr => `<option value="${tr}" ${r.trigger===tr?'selected':''}>${escapeHtml(t('trig.'+tr))}</option>`).join('');
@@ -3964,6 +4225,20 @@
               <option value="true" ${r.standby_active?'selected':''}>${escapeHtml(t('set.rulesStandbyEnter'))}</option>
             </select>
           </label>`;
+        } else if (r.action_type === 'chihiros') {
+          actFields = `
+            <label class="field">Režim Chihiros
+              <select onchange="cfg.rules[${i}].state=this.value; markDirty(true); renderRulesList();">
+                <option value="off" ${(r.state||'off')==='off'?'selected':''}>Vypnout (0%)</option>
+                <option value="manual" ${r.state==='manual'?'selected':''}>Manuální jas (%)</option>
+                <option value="auto" ${r.state==='auto'?'selected':''}>Přepnout na Auto</option>
+                <option value="schedule" ${r.state==='schedule'?'selected':''}>Nahrát rozvrh &amp; Auto</option>
+              </select>
+            </label>
+            ${r.state==='manual' ? `<label class="field">Jas (%)
+              <input type="number" min="0" max="100" value="${r.brightness ?? 60}" oninput="cfg.rules[${i}].brightness=parseInt(this.value,10)||0; markDirty(true);" />
+            </label>` : ''}
+          `;
         }
 
         return `

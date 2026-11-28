@@ -76,6 +76,7 @@ func main() {
 	var imgSvc *imgfetch.Service
 	var pollSvc *httppoll.Service
 	var rulesEngine *rules.Engine
+	var bleSvc *ble.Service
 
 	var (
 		powerMu         sync.Mutex
@@ -292,6 +293,18 @@ func main() {
 				requestRedraw(true)
 			}
 		},
+		ChihirosAction: func(mode string, level int) {
+			if bleSvc == nil {
+				return
+			}
+			go func() {
+				ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+				defer cancel()
+				if err := bleSvc.ExecuteChihirosAction(ctx, mode, level); err != nil {
+					log.Printf("rule chihiros error (%s %d%%): %v", mode, level, err)
+				}
+			}()
+		},
 	})
 
 	var xwin *ui.X11Window
@@ -398,7 +411,7 @@ func main() {
 		updateLocalBLE(false, "", 0)
 	}
 
-	bleSvc := ble.NewService(cfg.Bluetooth, hw.IsKindle(), ble.Callbacks{
+	bleSvc = ble.NewService(cfg.Bluetooth, hw.IsKindle(), ble.Callbacks{
 		OnPresenceChange: func(present bool, deviceName string, rssi int) {
 			curCfg := renderer.Config()
 			bleLocalMu.Lock()
@@ -470,6 +483,8 @@ func main() {
 			}
 		},
 	})
+	bleSvc.ConfigureChihiros(cfg.Chihiros, func() { requestRedraw(false) })
+	renderer.SetBLEService(bleSvc)
 	bleSvc.Start()
 	defer bleSvc.Stop()
 
@@ -504,6 +519,7 @@ func main() {
 					}
 				}
 				bleSvc.Reconfigure(newCfg.Bluetooth)
+				bleSvc.ConfigureChihiros(newCfg.Chihiros, nil)
 				weatherSvc.Reconfigure(newCfg.Weather)
 				calSvc.Reconfigure(newCfg.Calendar)
 				checkStore.SyncFromConfig(newCfg)
@@ -522,6 +538,23 @@ func main() {
 			},
 			BLEStatus: func() ble.Status {
 				return bleSvc.Status()
+			},
+			ChihirosStatus: func() ble.ChihirosStatus {
+				return bleSvc.ChihirosStatus()
+			},
+			ChihirosControl: func(action string, levels []int, sched *config.ChihirosConfig) error {
+				ctx, cancel := context.WithTimeout(context.Background(), 18*time.Second)
+				defer cancel()
+				switch strings.ToLower(strings.TrimSpace(action)) {
+				case "off":
+					return bleSvc.SetChihirosManual(ctx, []int{0})
+				case "auto":
+					return bleSvc.SetChihirosAuto(ctx)
+				case "schedule":
+					return bleSvc.SyncChihirosSchedule(ctx, sched)
+				default:
+					return bleSvc.SetChihirosManual(ctx, levels)
+				}
 			},
 			ApplyOTA: func(data []byte) error {
 				exePath, exeErr := os.Executable()
